@@ -1,11 +1,13 @@
 # History Combat Simulation
 
-> [!WARNING]
-> **Hearthstone Deck Tracker (HDT) is ending plugin support on November 30, 2026.**
+[**Русская версия**](README.ru.md)
+
+> [!IMPORTANT]
+> **Hearthstone Deck Tracker (HDT) ended official plugin support on November 30, 2026.**
 >
-> Starting on that date, HDT will no longer load installed plugins or allow new plugins to be installed.
+> Because HDT 1.61+ no longer loads plugins on its own, this plugin now works together with **[HDT-Plugin-Loader](https://github.com/numbereleven-a/HDT-Plugin-Loader)** (portable launcher for Windows x64, no admin rights required).
 >
-> [Read HearthSim’s official announcement](https://help.hearthsim.net/en/articles/18470784-what-s-changing-about-plugins-in-hdt)
+> [Download HDT-Plugin-Loader](https://github.com/numbereleven-a/HDT-Plugin-Loader/releases/latest) · [Read HearthSim's official announcement](https://help.hearthsim.net/en/articles/18470784-what-s-changing-about-plugins-in-hdt)
 
 HistoryCombatSimulation lets you compare each Solo Battlegrounds combat result with Bob's Buddy's predicted win, tie, and loss chances.
 
@@ -62,7 +64,7 @@ The plugin supports Solo Battlegrounds. Partial Duo simulations are ignored.
 
 Open:
 
-`Options -> Tracker -> Plugins -> History Combat Simulation -> Settings`
+`PLUGINS -> History Combat Simulation -> Settings` (or `PLUGINS -> Manage Plugins... -> History Combat Simulation -> Settings`)
 
 Available settings include:
 
@@ -89,26 +91,15 @@ You can move the overlay by dragging it while its position is unlocked.
 
 When there is no combat history, enable **Overlay preview** to show example rows while configuring the overlay before starting a match. Unlocking the overlay only enables dragging and does not turn the preview on.
 
-## Installation
+## Installation (HDT 1.61+)
 
-Download the latest release:
+Because official plugin support was removed from Hearthstone Deck Tracker on November 30, 2026, install and run this plugin together with **[HDT-Plugin-Loader](https://github.com/numbereleven-a/HDT-Plugin-Loader)**:
 
-https://github.com/numbereleven-a/HDT-HistoryCombatSimulation/releases/latest
-
-Then install it using either of the standard HDT plugin methods below.
-
-### Drag and drop
-
-1. Open `Options -> Tracker -> Plugins`
-2. Drag the downloaded `.zip` file into the plugins window
-3. Restart HDT
-4. Enable `History Combat Simulation`
-
-### Manual installation
-
-1. Extract `HistoryCombatSimulation.dll` from the release archive into `%appdata%\HearthstoneDeckTracker\Plugins\HistoryCombatSimulation`
-2. Restart HDT
-3. Enable `History Combat Simulation` in `Options -> Tracker -> Plugins`
+1. Download the latest release:
+   https://github.com/numbereleven-a/HDT-HistoryCombatSimulation/releases/latest
+2. Extract `HistoryCombatSimulation.dll` into `%appdata%\HearthstoneDeckTracker\Plugins` (or `%appdata%\HearthstoneDeckTracker\Plugins\HistoryCombatSimulation`).
+3. Download and extract **[HDT-Plugin-Loader](https://github.com/numbereleven-a/HDT-Plugin-Loader/releases/latest)** into any convenient folder.
+4. Launch HDT via `HDT-Plugin-Loader.exe` and configure the plugin from the **`PLUGINS`** menu in HDT's top bar.
 
 If the plugin does not appear, right-click `HistoryCombatSimulation.dll`, open `Properties`, and select `Unblock`.
 
