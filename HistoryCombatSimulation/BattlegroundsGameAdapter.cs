@@ -10,6 +10,11 @@ namespace HistoryCombatSimulation
 	public sealed class BattlegroundsGameAdapter
 	{
 		public bool IsSoloBattlegrounds => Core.Game != null && !Core.Game.IsInMenu && Core.Game.IsBattlegroundsSoloMatch && !Core.Game.IsBattlegroundsDuosMatch;
+		public bool IsUnsupportedActiveMatch => Core.Game != null && !Core.Game.IsInMenu
+			&& (Core.Game.IsBattlegroundsDuosMatch
+				|| Core.Game.CurrentGameMode != Hearthstone_Deck_Tracker.Enums.GameMode.None
+				&& Core.Game.CurrentGameMode != Hearthstone_Deck_Tracker.Enums.GameMode.All
+				&& Core.Game.CurrentGameMode != Hearthstone_Deck_Tracker.Enums.GameMode.Battlegrounds);
 		public bool IsCombatPhase => Core.Game?.IsBattlegroundsCombatPhase == true;
 		public int Turn => Core.Game?.GetTurnNumber() ?? 0;
 		public bool IsReconnect => Core.Game?.CurrentGameStats?.IsReconnect == true;
@@ -45,15 +50,16 @@ namespace HistoryCombatSimulation
 		{
 			if(entity == null || !entity.IsHero) return DamageTarget.None;
 			var playerId = entity.GetTag(GameTag.PLAYER_ID);
-			if(playerId == GetLocalPlayerId()) return DamageTarget.Friendly;
-			if(playerId == active.OpponentPlayerId || entity.Id == active.OpponentEntityId) return DamageTarget.Opponent;
+			var localPlayerId = GetLocalPlayerId();
+			if(playerId > 0 && localPlayerId > 0 && playerId == localPlayerId) return DamageTarget.Friendly;
+			if(playerId > 0 && playerId == active.OpponentPlayerId || active.OpponentEntityId > 0 && entity.Id == active.OpponentEntityId) return DamageTarget.Opponent;
 			return DamageTarget.None;
 		}
 
 		private static int GetLocalPlayerId()
 		{
 			var game = Core.Game; if(game == null) return 0;
-			var tagged = game.PlayerEntity?.GetTag(GameTag.PLAYER_ID) ?? 0; return tagged > 0 ? tagged : game.Player.Id;
+			var tagged = game.PlayerEntity?.GetTag(GameTag.PLAYER_ID) ?? 0; return tagged > 0 ? tagged : game.Player?.Id ?? 0;
 		}
 
 		private static int? Durability(Entity? hero) => hero == null || hero.GetTag(GameTag.HEALTH) <= 0 ? (int?)null : hero.Health + hero.GetTag(GameTag.ARMOR);
@@ -65,7 +71,7 @@ namespace HistoryCombatSimulation
 				return false;
 			try
 			{
-				heroes = entities.Where(entity => entity.IsHero).ToArray();
+				heroes = entities.Where(entity => entity != null && entity.IsHero).ToArray();
 				return true;
 			}
 			catch(InvalidOperationException)

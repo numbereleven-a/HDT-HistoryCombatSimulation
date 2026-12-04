@@ -39,8 +39,7 @@ internal static class CombatLifecycleTests
 			((Stopwatch)Field(type, name).GetValue(plugin)!).Start();
 		// Prevent settings persistence in this isolated lifecycle test.
 		Field(type, "_settings").SetValue(plugin, null);
-		try { type.GetMethod("OnUnload")!.Invoke(plugin, null); }
-		catch(TargetInvocationException ex) when(ex.InnerException is NullReferenceException) { }
+		type.GetMethod("OnUnload")!.Invoke(plugin, null);
 		if(tracker.Rows.Count != 0 || Field(type, "_activeSnapshot").GetValue(plugin) != null
 			|| (bool)Field(type, "_insideSoloMatch").GetValue(plugin)! || Field(type, "_wasCombat").GetValue(plugin) != null)
 			throw new InvalidOperationException("Unloading cleared history but retained combat controller state.");
@@ -122,6 +121,15 @@ internal static class CombatLifecycleTests
 		Field(type, "_loaded").SetValue(plugin, true);
 		handler.Invoke(plugin, new object[] { source, current });
 		Check(tracker.ActiveRowHasSimulation, "the current match and capture binding accepts its event");
+		// A definitive result arriving right after OnGameEnd still resolves an awaiting final unknown row.
+		tracker.FinalizeCombat(1, CombatOutcome.Unknown);
+		tracker.EndMatch();
+		Field(type, "_insideSoloMatch").SetValue(plugin, false);
+		Field(type, "_awaitingDefinitiveResultTurn").SetValue(plugin, 1);
+		Field(type, "_awaitingDefinitiveResultEpoch").SetValue(plugin, 11L);
+		Field(type, "_awaitingDefinitiveEvidence").SetValue(plugin, new OutcomeEvidence(10, -2, 30, 30));
+		type.GetMethod("HandleDefinitiveMatchResult", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(plugin, new object[] { CombatOutcome.Loss });
+		Check(tracker.Rows[0].Outcome == CombatOutcome.Loss && tracker.Rows[0].CombatDamage == -12, "definitive match loss resolves final unknown row even after OnGameEnd");
 		source.Dispose();
 	}
 

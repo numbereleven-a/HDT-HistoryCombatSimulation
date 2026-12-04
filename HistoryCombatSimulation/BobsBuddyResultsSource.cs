@@ -18,8 +18,13 @@ namespace HistoryCombatSimulation
 		public long Generation { get { lock(_sync) return _generation; } }
 		public bool IsCurrent(SimulationResultEventArgs result)
 		{
-			lock(_sync) return _activeTurn == result.Turn && _matchEpoch == result.MatchEpoch && _generation == result.CaptureGeneration;
+			lock(_sync) return IsCurrentLocked(result);
 		}
+		public void ClearPublished(SimulationResultEventArgs result)
+		{
+			lock(_sync) { if(IsCurrentLocked(result)) _gate.ClearPublished(); }
+		}
+		private bool IsCurrentLocked(SimulationResultEventArgs result) => _activeTurn == result.Turn && _matchEpoch == result.MatchEpoch && _generation == result.CaptureGeneration;
 		private bool _postCombatRecovery;
 		private int _attachMisses;
 		private bool _attachFailureLogged;
@@ -69,28 +74,22 @@ namespace HistoryCombatSimulation
 			lock(_sync) { _generation++; _matchEpoch = matchEpoch; _activeTurn = turn; _postCombatRecovery = false; _gate.BeginCombat(guardedRecovery); }
 		}
 
-		public void PollRecovery() => TryPublishSafely(true);
+		public void PollRecovery() => TryPublishSafely(guardedCheck: true, requirePostCombatRecovery: false);
 		public void BeginPostCombatRecovery() { lock(_sync) { if(_activeTurn.HasValue) _postCombatRecovery = true; } }
-		public void PollLateRecovery() { lock(_sync) { if(!_postCombatRecovery) return; } TryPublishSafely(true, allowPostCombatState: true); }
+		public void PollLateRecovery() => TryPublishSafely(guardedCheck: true, requirePostCombatRecovery: true);
 		public void EnableGuardedRecovery() { lock(_sync) _gate.EnableGuardedRecovery(); }
 
 		public void EndCombat() { lock(_sync) EndCombatLocked(); }
 		private void EndCombatLocked() { _generation++; _activeTurn = null; _postCombatRecovery = false; _gate.EndCombat(); }
 		private void OnPropertyChanged(object? sender, PropertyChangedEventArgs e)
 		{
-			bool allowPostCombatState;
-			lock(_sync)
-			{
-				if(!ReferenceEquals(sender, _panel) || !_activeTurn.HasValue) return;
-				allowPostCombatState = _postCombatRecovery;
-			}
-			TryPublishSafely(false, allowPostCombatState);
+			TryPublishSafely(guardedCheck: false, requirePostCombatRecovery: false, expectedSender: sender);
 		}
 
-		private void TryPublishSafely(bool guardedCheck, bool allowPostCombatState = false)
+		private void TryPublishSafely(bool guardedCheck, bool requirePostCombatRecovery, object? expectedSender = null)
 		{
 			SimulationResultEventArgs? result = null;
-			try { lock(_sync) result = TryPublishLocked(guardedCheck, allowPostCombatState); }
+			try { lock(_sync) result = TryPublishLocked(guardedCheck, requirePostCombatRecovery, expectedSender); }
 			catch(Exception ex)
 			{
 				lock(_sync)
@@ -103,14 +102,23 @@ namespace HistoryCombatSimulation
 			if(result != null) ResultAvailable?.Invoke(this, result);
 		}
 
-		private SimulationResultEventArgs? TryPublishLocked(bool guardedCheck, bool allowPostCombatState = false)
+		private SimulationResultEventArgs? TryPublishLocked(bool guardedCheck, bool requirePostCombatRecovery, object? expectedSender)
 		{
 			var panel = _panel;
 			if(panel == null || !_activeTurn.HasValue)
 				return null;
+			if(expectedSender != null && !ReferenceEquals(expectedSender, panel))
+				return null;
+			if(requirePostCombatRecovery && !_postCombatRecovery)
+				return null;
+			var allowPostCombatState = _postCombatRecovery;
 			var state = MapState(panel.State);
 			var game = Core.Game;
-			if(_postCombatRecovery && game?.IsBattlegroundsCombatPhase == true && CombatTurnBoundary.HasAdvanced(_activeTurn.Value, game.GetTurnNumber())) { EndCombatLocked(); return null; }
+			if(game?.IsBattlegroundsCombatPhase == true && CombatTurnBoundary.HasAdvanced(_activeTurn.Value, game.GetTurnNumber()))
+			{
+				if(_postCombatRecovery) EndCombatLocked();
+				return null;
+			}
 			if(!_gate.TryCapture(state, panel.ErrorState == BobsBuddyErrorState.None, panel.PercentagesVisibility == Visibility.Visible, panel.WinRateDisplay, panel.TieRateDisplay, panel.LossRateDisplay, CultureInfo.CurrentCulture, out var probabilities, guardedCheck, allowPostCombatState) || probabilities == null)
 				return null;
 			_readFailureLogged = false;

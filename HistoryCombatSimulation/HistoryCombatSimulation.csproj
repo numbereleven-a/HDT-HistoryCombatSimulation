@@ -4,8 +4,8 @@
     <UseWPF>true</UseWPF>
     <AssemblyName>HistoryCombatSimulation</AssemblyName>
     <RootNamespace>HistoryCombatSimulation</RootNamespace>
-    <Version>1.4.3</Version>
-    <InformationalVersion>1.4.3</InformationalVersion>
+    <Version>1.4.4</Version>
+    <InformationalVersion>1.4.4</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <PlatformTarget>x64</PlatformTarget>
     <Platforms>x64</Platforms>

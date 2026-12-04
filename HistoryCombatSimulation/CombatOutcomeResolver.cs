@@ -65,8 +65,9 @@ namespace HistoryCombatSimulation
 		{
 			var friendlyDead = evidence.FriendlyAfter.HasValue && evidence.FriendlyAfter.Value <= 0
 				|| evidence.FriendlyBefore.HasValue && evidence.FriendlyDamageAmount > 0 && evidence.FriendlyDamageAmount >= evidence.FriendlyBefore.Value;
-			var opponentDead = evidence.OpponentAfter.HasValue && evidence.OpponentAfter.Value <= 0
-				|| evidence.OpponentBefore.HasValue && evidence.OpponentDamageAmount > 0 && evidence.OpponentDamageAmount >= evidence.OpponentBefore.Value;
+			var opponentAlreadyDead = evidence.OpponentBefore.HasValue && evidence.OpponentBefore.Value <= 0;
+			var opponentDead = !opponentAlreadyDead && (evidence.OpponentAfter.HasValue && evidence.OpponentAfter.Value <= 0
+				|| evidence.OpponentBefore.HasValue && evidence.OpponentDamageAmount > 0 && evidence.OpponentDamageAmount >= evidence.OpponentBefore.Value);
 			return outcome == CombatOutcome.Loss && friendlyDead && !opponentDead
 				|| outcome == CombatOutcome.Win && opponentDead && !friendlyDead;
 		}

@@ -30,6 +30,7 @@ namespace HistoryCombatSimulation
 	public sealed class VersionChecker
 	{
 		public const string DefaultRepository = "numbereleven-a/HDT-HistoryCombatSimulation";
+		private const int MaximumResponseBytes = 256 * 1024;
 		private static readonly HttpClient SharedClient = CreateClient();
 		private readonly HttpClient _client;
 
@@ -55,9 +56,12 @@ namespace HistoryCombatSimulation
 				using(var response = await _client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false))
 				{
 					response.EnsureSuccessStatusCode();
+					if(response.Content.Headers.ContentLength > MaximumResponseBytes)
+						throw new InvalidDataException("The update response exceeded the allowed size.");
 					using(var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
+					using(var bounded = await ReadBoundedAsync(stream, cancellationToken).ConfigureAwait(false))
 					{
-						var payload = (LatestReleasePayload?)new DataContractJsonSerializer(typeof(LatestReleasePayload)).ReadObject(stream);
+						var payload = (LatestReleasePayload?)new DataContractJsonSerializer(typeof(LatestReleasePayload)).ReadObject(bounded);
 						if(payload == null || !ReleaseVersion.TryParse(payload.TagName, out var latest))
 							throw new InvalidDataException("The latest release tag is not a supported version.");
 						var installed = ReleaseVersion.FromVersion(installedVersion);
@@ -73,6 +77,29 @@ namespace HistoryCombatSimulation
 				return false;
 			var repository = value.Substring(value.IndexOf('/') + 1);
 			return repository.Any(character => character != '.');
+		}
+
+		private static async Task<MemoryStream> ReadBoundedAsync(Stream stream, CancellationToken cancellationToken)
+		{
+			var buffer = new byte[4096];
+			var result = new MemoryStream();
+			try
+			{
+				int read;
+				while((read = await stream.ReadAsync(buffer, 0, buffer.Length, cancellationToken).ConfigureAwait(false)) > 0)
+				{
+					if(result.Length + read > MaximumResponseBytes)
+						throw new InvalidDataException("The update response exceeded the allowed size.");
+					result.Write(buffer, 0, read);
+				}
+				result.Position = 0;
+				return result;
+			}
+			catch
+			{
+				result.Dispose();
+				throw;
+			}
 		}
 
 		private static HttpClient CreateClient() => new HttpClient { Timeout = TimeSpan.FromSeconds(15) };

@@ -112,6 +112,7 @@ namespace HistoryCombatSimulation
 
 		private async System.Threading.Tasks.Task CheckForUpdatesAsync(Button button)
 		{
+			if(_closed) return;
 			button.IsEnabled = false;
 			SetUpdateStatus("Checking…", null);
 			using(var requestCancellation = CancellationTokenSource.CreateLinkedTokenSource(_closeCancellation.Token))

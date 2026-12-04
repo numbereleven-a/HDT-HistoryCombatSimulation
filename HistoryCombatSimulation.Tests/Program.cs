@@ -105,10 +105,15 @@ internal static class Program
 		Near(.642, en!.Win, "English value");
 		True(BobsBuddyPercentageParser.TryParseTriple("64,2 %", "3,1 %", "32,7 %", CultureInfo.GetCultureInfo("ru-RU"), out var ru), "comma percentages");
 		Near(.031, ru!.Tie, "comma value");
+		True(BobsBuddyPercentageParser.TryParseTriple("%64,2", "%3,1", "%32,7", CultureInfo.GetCultureInfo("tr-TR"), out var tr), "prefix percent symbol");
+		Near(.642, tr!.Win, "prefix percent value");
 		False(BobsBuddyPercentageParser.TryParseTriple("-", "3%", "97%", CultureInfo.InvariantCulture, out _), "placeholder rejected");
 		False(BobsBuddyPercentageParser.TryParseTriple("≥60%", "3%", "37%", CultureInfo.InvariantCulture, out _), "inequality rejected");
 		False(BobsBuddyPercentageParser.TryParseTriple("60%", "", "40%", CultureInfo.InvariantCulture, out _), "missing value rejected");
 		False(BobsBuddyPercentageParser.TryParseTriple("60%", "3%", "20%", CultureInfo.InvariantCulture, out _), "bad total rejected");
+		False(BobsBuddyPercentageParser.TryParseTriple("NaN%", "0%", "100%", CultureInfo.InvariantCulture, out _), "NaN rejected without throwing");
+		False(BobsBuddyPercentageParser.TryParseTriple("0.5%", "9.5%", "90%", CultureInfo.GetCultureInfo("de-DE"), out _), "thousands separator is not parsed as decimal in de-DE");
+		False(BobsBuddyPercentageParser.TryParseTriple("6,4%", "3,6%", "90%", CultureInfo.GetCultureInfo("en-US"), out _), "thousands separator is not parsed as decimal in en-US");
 	}
 
 	private static void OutcomeResolutionIsConservative()
@@ -129,6 +134,8 @@ internal static class Program
 		Equal<int?>(0, CombatOutcomeResolver.ResolveDamage(CombatOutcome.Tie, new OutcomeEvidence(40, 40, 40, 40)), "tie damage is zero");
 		Equal<int?>(null, CombatOutcomeResolver.ResolveDamage(CombatOutcome.Unknown, new OutcomeEvidence(null, null, null, null)), "unknown damage stays empty");
 		True(CombatOutcomeResolver.SupportsDefinitiveMatchResult(CombatOutcome.Win, new OutcomeEvidence(40, 40, 5, 0)), "opponent death correlates a final win to the combat");
+		True(CombatOutcomeResolver.SupportsDefinitiveMatchResult(CombatOutcome.Loss, new OutcomeEvidence(10, -2, -3, -3)), "fatal loss against an already-dead ghost correlates to the combat");
+		False(CombatOutcomeResolver.SupportsDefinitiveMatchResult(CombatOutcome.Win, new OutcomeEvidence(20, 20, -3, -3)), "an already-dead ghost does not correlate a global win");
 		False(CombatOutcomeResolver.SupportsDefinitiveMatchResult(CombatOutcome.Loss, new OutcomeEvidence(40, 40, 40, 40)), "a shopping-phase surrender cannot rewrite the previous combat");
 		False(CombatOutcomeResolver.SupportsDefinitiveMatchResult(CombatOutcome.Tie, new OutcomeEvidence(40, 40, 40, 40)), "a delayed global tie is not correlated without an active combat");
 	}
@@ -174,6 +181,8 @@ internal static class Program
 		False(gate.TryCapture(BobsBuddyCaptureState.Combat, false, true, "60%", "10%", "30%", CultureInfo.InvariantCulture, out _), "error state rejected");
 		True(gate.TryCapture(BobsBuddyCaptureState.Combat, true, true, "60%", "10%", "30%", CultureInfo.InvariantCulture, out var captured), "complete result accepted"); Near(.6, captured!.Win, "captured result");
 		False(gate.TryCapture(BobsBuddyCaptureState.Combat, true, true, "60%", "10%", "30%", CultureInfo.InvariantCulture, out _), "duplicate notification rejected");
+		gate.ClearPublished();
+		True(gate.TryCapture(BobsBuddyCaptureState.Combat, true, true, "60%", "10%", "30%", CultureInfo.InvariantCulture, out _), "clearing published state allows recapture without a new reset");
 		True(gate.TryCapture(BobsBuddyCaptureState.Combat, true, true, "70%", "10%", "20%", CultureInfo.InvariantCulture, out _), "rerun accepted");
 
 		var reconnect = new BobsBuddyCaptureGate(); reconnect.BeginCombat(true);
@@ -413,7 +422,7 @@ internal static class Program
 
 	private static void VersionAndMovementDefaultsAreStable()
 	{
-		Equal("1.4.3", PluginVersion.Display, "short displayed version"); Equal("1.4.3", PluginVersion.LocalRelease, "stable release label"); Equal("1.4.3", PluginVersion.Hdt.ToString(), "HDT version has no trailing zeroes");
+		Equal("1.4.4", PluginVersion.Display, "short displayed version"); Equal("1.4.4", PluginVersion.LocalRelease, "stable release label"); Equal("1.4.4", PluginVersion.Hdt.ToString(), "HDT version has no trailing zeroes");
 		Equal(PluginVersion.LocalRelease, typeof(PluginVersion).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion, "assembly informational version matches local release label");
 		var settings = new PluginSettings(); True(settings.LockOverlayPosition, "overlay movement is locked by default"); True(settings.ShowAnomalyStatus, "anomaly status is shown by default");
 		False(settings.ShowDamageColumn, "combat damage column is hidden by default"); True(settings.ShowHeroColumn, "hero column is shown by default");

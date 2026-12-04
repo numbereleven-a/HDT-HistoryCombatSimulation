@@ -51,6 +51,7 @@ namespace HistoryCombatSimulation
 		private bool _pendingSnapshotStartedMidCombat;
 		private int? _lateSimulationTurn;
 		private bool? _lastFocusAllowsOverlay;
+		private bool? _lastModeAllowsOverlay;
 		private double _lastCanvasWidth = double.NaN;
 		private double _lastCanvasHeight = double.NaN;
 		private bool _trackingEnabled;
@@ -72,19 +73,36 @@ namespace HistoryCombatSimulation
 			lock(_stateSync)
 			{
 				if(_loaded) return;
-				_loadGeneration++;
-				ResetSessionState();
-				_settings = PluginSettings.Load();
-				_tracker.SetThresholds(_settings.GetThresholds(), _settings.StrictAnomalies);
-				_tracker.Changed += OnHistoryChanged;
-				_bobsBuddy.ResultAvailable += OnSimulationResult;
-				_overlay.PositionChanged += OnOverlayPositionChanged;
-				if(_enabledMenuItem != null) _enabledMenuItem.IsChecked = _settings.Enabled;
-				if(_lockMenuItem != null) _lockMenuItem.IsChecked = _settings.LockOverlayPosition;
-				_trackingEnabled = _settings.Enabled;
-				_loaded = true;
-				HdtEventBridge.Attach(this);
-				InvokeUi(() => { _settingsWindow?.Close(); _settingsWindow = null; _overlay.Detach(); TryAttachUiComponents(); }, sessionOnly: true);
+				try
+				{
+					_loadGeneration++;
+					ResetSessionState();
+					_settings = PluginSettings.Load();
+					_tracker.SetThresholds(_settings.GetThresholds(), _settings.StrictAnomalies);
+					_tracker.Changed += OnHistoryChanged;
+					_bobsBuddy.ResultAvailable += OnSimulationResult;
+					_overlay.PositionChanged += OnOverlayPositionChanged;
+					_trackingEnabled = _settings.Enabled;
+					var enabled = _settings.Enabled;
+					var lockPosition = _settings.LockOverlayPosition;
+					_loaded = true;
+					HdtEventBridge.Attach(this);
+					InvokeUi(() =>
+					{
+						if(_enabledMenuItem != null) _enabledMenuItem.IsChecked = enabled;
+						if(_lockMenuItem != null) _lockMenuItem.IsChecked = lockPosition;
+						_settingsWindow?.Close(); _settingsWindow = null; _overlay.Detach(); TryAttachUiComponents();
+					}, sessionOnly: true);
+				}
+				catch(Exception ex)
+				{
+					_loaded = false;
+					HdtEventBridge.Detach(this);
+					_tracker.Changed -= OnHistoryChanged;
+					_bobsBuddy.ResultAvailable -= OnSimulationResult;
+					_overlay.PositionChanged -= OnOverlayPositionChanged;
+					PluginLog.Error("load failed", ex);
+				}
 			}
 		}
 
@@ -92,16 +110,23 @@ namespace HistoryCombatSimulation
 		{
 			lock(_stateSync)
 			{
-				_loaded = false;
-				_loadGeneration++;
-				HdtEventBridge.Detach(this);
-				_tracker.Changed -= OnHistoryChanged;
-				_bobsBuddy.ResultAvailable -= OnSimulationResult;
-				_overlay.PositionChanged -= OnOverlayPositionChanged;
-				_bobsBuddy.Dispose();
-				ResetSessionState();
-				InvokeUi(() => { _settingsWindow?.Close(); _settingsWindow = null; _overlay.Detach(); }, allowUnloaded: true, sessionOnly: true);
-				_settings.Save();
+				try
+				{
+					_loaded = false;
+					_loadGeneration++;
+					HdtEventBridge.Detach(this);
+					_tracker.Changed -= OnHistoryChanged;
+					_bobsBuddy.ResultAvailable -= OnSimulationResult;
+					_overlay.PositionChanged -= OnOverlayPositionChanged;
+					_bobsBuddy.Dispose();
+					ResetSessionState();
+					InvokeUi(() => { _settingsWindow?.Close(); _settingsWindow = null; _overlay.Detach(); }, allowUnloaded: true, sessionOnly: true);
+					_settings?.Save();
+				}
+				catch(Exception ex)
+				{
+					PluginLog.Error("unload failed", ex);
+				}
 			}
 		}
 
@@ -117,7 +142,7 @@ namespace HistoryCombatSimulation
 			_missingSimulationPoll.Reset(); _attachRetry.Restart();
 			StopLateSimulationRecovery(); ClearAwaitingDefinitiveResult(); ClearUnknownOutcomeRecovery();
 			_combatTurnAdvanceGate.Reset(); _gameStartGate.Reset(); _soloMatchReentryGate.GameStarted();
-			_lastFocusAllowsOverlay = null; _lastCanvasWidth = double.NaN; _lastCanvasHeight = double.NaN;
+			_lastFocusAllowsOverlay = null; _lastModeAllowsOverlay = null; _lastCanvasWidth = double.NaN; _lastCanvasHeight = double.NaN;
 			_tracker.Unload();
 		}
 
@@ -145,6 +170,12 @@ namespace HistoryCombatSimulation
 				if(lateSimulationAction == LateSimulationRecoveryAction.Stop) StopLateSimulationRecovery();
 				else if(lateSimulationAction == LateSimulationRecoveryAction.Poll) PollLateSimulationRecovery();
 				var isSoloBattlegrounds = _game.IsSoloBattlegrounds;
+				if(!isSoloBattlegrounds && _gameStartGate.IsPending && _game.IsUnsupportedActiveMatch)
+				{
+					_gameStartGate.Reset();
+					StopLateSimulationRecovery(); ClearAwaitingDefinitiveResult(); ClearUnknownOutcomeRecovery();
+					if(_tracker.RetainingCompletedMatch) _tracker.StartNewMatch();
+				}
 				if(!_soloMatchReentryGate.ShouldTrack(isSoloBattlegrounds))
 				{
 					PumpOverlay(); return;
@@ -152,9 +183,10 @@ namespace HistoryCombatSimulation
 				var gameStartDecision = _gameStartGate.Resolve(isSoloBattlegrounds, _game.IsReconnect, _uptime.ElapsedMilliseconds);
 				if(gameStartDecision == GameStartDecision.Wait) { PumpOverlay(); return; }
 				if(gameStartDecision == GameStartDecision.StartNewMatch || !_insideSoloMatch) StartSoloMatch();
+				else if(gameStartDecision == GameStartDecision.ContinueExistingMatch && _activeSnapshot != null && CombatTurnBoundary.HasAdvanced(_activeSnapshot.Turn, _game.Turn)) FinalizeInterruptedCombat();
 
 				var enteredCombat = _wasCombat == false && combat;
-				if(enteredCombat) { StopLateSimulationRecovery(); _observedCombatStart = true; _skippedCombatTurn = null; }
+				if(enteredCombat) { StopLateSimulationRecovery(); _observedCombatStart = true; _damageObservedBeforeSnapshot = false; _skippedCombatTurn = null; }
 				if(combat && _wasCombat != true) ClearUnknownOutcomeRecovery();
 				if(_activeSnapshot != null && _combatTurnAdvanceGate.ShouldRollOver(_activeSnapshot.Turn, _game.Turn, combat, _uptime.ElapsedMilliseconds)) FinalizeInterruptedCombat();
 				if(combat && _activeSnapshot == null && _skippedCombatTurn != _game.Turn) TryBeginCombat(_observedCombatStart && !_damageObservedBeforeSnapshot);
@@ -171,7 +203,7 @@ namespace HistoryCombatSimulation
 					_updateFailureLogged = true;
 					PluginLog.Error("update failed", ex);
 				}
-				_lastFocusAllowsOverlay = null; _lastCanvasWidth = double.NaN; _lastCanvasHeight = double.NaN;
+				_lastFocusAllowsOverlay = null; _lastModeAllowsOverlay = null; _lastCanvasWidth = double.NaN; _lastCanvasHeight = double.NaN;
 				InvokeUi(_overlay.Hide);
 			}
 		}
@@ -188,7 +220,7 @@ namespace HistoryCombatSimulation
 			StopLateSimulationRecovery(); ClearUnknownOutcomeRecovery();
 			_activeSnapshot = row.Snapshot; _activeSnapshotHasReliableStart = reliableStart; _friendlyDamageAmount = 0; _opponentDamageAmount = 0; ClearAwaitingDefinitiveResult();
 			_reconnectRecoveryActive = _game.IsReconnect; _missingSimulationPoll.Restart();
-			_bobsBuddy.BeginCombat(row.Snapshot.Turn, guardedRecovery: true, matchEpoch: _matchEpoch);
+			_bobsBuddy.BeginCombat(row.Snapshot.Turn, guardedRecovery: _reconnectRecoveryActive, matchEpoch: _matchEpoch);
 		}
 
 		private void FinalizeInterruptedCombat()
@@ -205,7 +237,12 @@ namespace HistoryCombatSimulation
 		private void FinalizeActiveCombat(CombatOutcome? definitiveMatchResult = null)
 		{
 			var snapshot = _activeSnapshot;
-			if(snapshot == null) return;
+			if(snapshot == null)
+			{
+				_observedCombatStart = false;
+				_damageObservedBeforeSnapshot = false;
+				return;
+			}
 			var forceUncertain = !_activeSnapshotHasReliableStart;
 			var evidence = _game.GetOutcomeEvidence(snapshot, _friendlyDamageAmount, _opponentDamageAmount, forceUncertain);
 			var outcome = CombatOutcomeResolver.Resolve(evidence, definitiveMatchResult);
@@ -227,7 +264,8 @@ namespace HistoryCombatSimulation
 				_pendingOpponentDamageAmount = _opponentDamageAmount;
 				_pendingSnapshotStartedMidCombat = forceUncertain;
 				_outcomeRecoveryGate.Reset();
-				_unknownOutcomePoll.Restart();
+				if(_reconnectRecoveryActive && !forceUncertain) _unknownOutcomePoll.Restart();
+				else _unknownOutcomePoll.Reset();
 			}
 			else ClearUnknownOutcomeRecovery();
 			_activeSnapshot = null;
@@ -242,7 +280,7 @@ namespace HistoryCombatSimulation
 
 		private void TryRecoverUnknownOutcome()
 		{
-			var snapshot = _pendingUnknownSnapshot; if(snapshot == null || _unknownOutcomePoll.ElapsedMilliseconds < 10000) return;
+			var snapshot = _pendingUnknownSnapshot; if(snapshot == null || !_unknownOutcomePoll.IsRunning || _unknownOutcomePoll.ElapsedMilliseconds < 10000) return;
 			_unknownOutcomePoll.Restart(); var evidence = _game.GetOutcomeEvidence(snapshot, _pendingFriendlyDamageAmount, _pendingOpponentDamageAmount, _pendingSnapshotStartedMidCombat, allowReconnectRecovery: true); var outcome = CombatOutcomeResolver.Resolve(evidence);
 			if(!_outcomeRecoveryGate.TryConfirm(outcome, evidence)) return;
 			_tracker.ApplyDefinitiveResult(snapshot.Turn, outcome, CombatOutcomeResolver.ResolveDamage(outcome, evidence)); ClearAwaitingDefinitiveResult(); ClearUnknownOutcomeRecovery();
@@ -315,7 +353,8 @@ namespace HistoryCombatSimulation
 		private void ExitSoloMatch()
 		{
 			if(_activeSnapshot != null) FinalizeActiveCombat();
-			_insideSoloMatch = false; _wasCombat = null; _observedCombatStart = false; _damageObservedBeforeSnapshot = false; _reconnectRecoveryActive = false; _combatTurnAdvanceGate.Reset(); _missingSimulationPoll.Reset();
+			_insideSoloMatch = false; _wasCombat = null; _observedCombatStart = false; _damageObservedBeforeSnapshot = false; _reconnectRecoveryActive = false; _combatTurnAdvanceGate.Reset(); _missingSimulationPoll.Reset(); _unknownOutcomePoll.Reset();
+			if(!_awaitingDefinitiveResultTurn.HasValue) ClearUnknownOutcomeRecovery();
 			if(!_tracker.EndMatch() && _tracker.SnapshotRows().Count == 0) RefreshOverlay();
 		}
 
@@ -327,17 +366,29 @@ namespace HistoryCombatSimulation
 		private void HandleDefinitiveMatchResultCore(CombatOutcome outcome)
 		{
 			if(!_loaded) return;
-			if(!_trackingEnabled || _waitingForNextGameStart || !_insideSoloMatch || _gameStartGate.IsPending) return;
-			if(_activeSnapshot != null) FinalizeActiveCombat(outcome);
-			else if(_awaitingDefinitiveResultTurn.HasValue && _awaitingDefinitiveResultEpoch == _matchEpoch)
+			if(!_trackingEnabled || _waitingForNextGameStart || _gameStartGate.IsPending) return;
+			if(_insideSoloMatch)
 			{
-				var evidence = ResolveDefinitiveMatchEvidence(outcome);
-				if(evidence != null)
-					_tracker.ApplyDefinitiveResult(_awaitingDefinitiveResultTurn.Value, outcome, CombatOutcomeResolver.ResolveDamage(outcome, evidence));
+				if(_activeSnapshot != null) FinalizeActiveCombat(outcome);
+				else TryApplyAwaitingDefinitiveResult(outcome);
+				ClearAwaitingDefinitiveResult(); ClearUnknownOutcomeRecovery();
+				ExitSoloMatch();
+				_soloMatchReentryGate.MatchEnded();
+				return;
 			}
-			ClearAwaitingDefinitiveResult(); ClearUnknownOutcomeRecovery();
-			ExitSoloMatch();
-			_soloMatchReentryGate.MatchEnded();
+			if(_tracker.RetainingCompletedMatch && _awaitingDefinitiveResultTurn.HasValue && _awaitingDefinitiveResultEpoch == _matchEpoch)
+			{
+				TryApplyAwaitingDefinitiveResult(outcome);
+				ClearAwaitingDefinitiveResult(); ClearUnknownOutcomeRecovery();
+			}
+		}
+
+		private void TryApplyAwaitingDefinitiveResult(CombatOutcome outcome)
+		{
+			if(!_awaitingDefinitiveResultTurn.HasValue || _awaitingDefinitiveResultEpoch != _matchEpoch) return;
+			var evidence = ResolveDefinitiveMatchEvidence(outcome);
+			if(evidence != null)
+				_tracker.ApplyDefinitiveResult(_awaitingDefinitiveResultTurn.Value, outcome, CombatOutcomeResolver.ResolveDamage(outcome, evidence));
 		}
 
 		private OutcomeEvidence? ResolveDefinitiveMatchEvidence(CombatOutcome outcome)
@@ -362,7 +413,8 @@ namespace HistoryCombatSimulation
 		{
 			if(!_loaded) return;
 			if(!_trackingEnabled || _waitingForNextGameStart || _gameStartGate.IsPending || info?.Entity == null || info.Value <= 0) return;
-			if(_activeSnapshot == null) { if(_insideSoloMatch && _game.IsCombatPhase) _damageObservedBeforeSnapshot = true; return; }
+			if(_activeSnapshot == null) { if(_insideSoloMatch && _game.IsCombatPhase && info.Entity.IsHero) _damageObservedBeforeSnapshot = true; return; }
+			if(CombatTurnBoundary.HasAdvanced(_activeSnapshot.Turn, _game.Turn)) return;
 			// HDT may repeat the same predicted hero-damage event. Combat applies one final
 			// hero hit per side, so keep the strongest observation instead of summing duplicates.
 			var target = _game.IdentifyDamageTarget(info.Entity, _activeSnapshot); if(target == DamageTarget.Friendly) _friendlyDamageAmount = Math.Max(_friendlyDamageAmount, info.Value); else if(target == DamageTarget.Opponent) _opponentDamageAmount = Math.Max(_opponentDamageAmount, info.Value);
@@ -372,7 +424,8 @@ namespace HistoryCombatSimulation
 		{
 			lock(_stateSync)
 			{
-				if(!_loaded || !_trackingEnabled || _waitingForNextGameStart || _gameStartGate.IsPending || e.MatchEpoch != _matchEpoch || !_bobsBuddy.IsCurrent(e)) return;
+				if(!_loaded || !_trackingEnabled || _waitingForNextGameStart || e.MatchEpoch != _matchEpoch || !_bobsBuddy.IsCurrent(e)) return;
+				if(_gameStartGate.IsPending) { _bobsBuddy.ClearPublished(e); return; }
 				_tracker.UpdateSimulation(e.Turn, e.Probabilities);
 				if(_lateSimulationTurn == e.Turn) StopLateSimulationRecovery();
 			}
@@ -390,20 +443,23 @@ namespace HistoryCombatSimulation
 		private void RefreshOverlay()
 		{
 			var settings = _settings.Snapshot();
-			var rows = _tracker.SnapshotRows(); var hasContentOrPreview = _insideSoloMatch || _tracker.RetainingCompletedMatch || settings.ShowOverlayPreview;
+			var rows = _tracker.SnapshotRows();
+			var modeAllowsOverlay = _insideSoloMatch || !_game.IsUnsupportedActiveMatch;
+			var hasContentOrPreview = (_insideSoloMatch || _tracker.RetainingCompletedMatch) && modeAllowsOverlay || settings.ShowOverlayPreview;
 			var focusAllowsOverlay = !settings.HideWhenHearthstoneNotForeground || User32.IsHearthstoneInForeground();
-			_lastFocusAllowsOverlay = focusAllowsOverlay; InvokeUi(() => _overlay.Update(rows, settings, hasContentOrPreview && focusAllowsOverlay));
+			_lastFocusAllowsOverlay = focusAllowsOverlay; _lastModeAllowsOverlay = modeAllowsOverlay;
+			InvokeUi(() => _overlay.Update(rows, settings, hasContentOrPreview && focusAllowsOverlay));
 		}
 
 		private void PumpOverlay()
 		{
-			var settings = _settings.Snapshot();
-			var focusAllowsOverlay = !settings.HideWhenHearthstoneNotForeground || User32.IsHearthstoneInForeground();
+			var focusAllowsOverlay = !_settings.HideWhenHearthstoneNotForeground || User32.IsHearthstoneInForeground();
+			var modeAllowsOverlay = _insideSoloMatch || !_game.IsUnsupportedActiveMatch;
 			var canvas = Hearthstone_Deck_Tracker.API.Core.OverlayCanvas;
 			if(canvas == null) { _lastCanvasWidth = double.NaN; _lastCanvasHeight = double.NaN; return; }
 			var width = canvas.ActualWidth; var height = canvas.ActualHeight;
-			if(_lastFocusAllowsOverlay == focusAllowsOverlay && Math.Abs(_lastCanvasWidth - width) < .1 && Math.Abs(_lastCanvasHeight - height) < .1) return;
-			_lastFocusAllowsOverlay = focusAllowsOverlay; _lastCanvasWidth = width; _lastCanvasHeight = height; RefreshOverlay();
+			if(_lastFocusAllowsOverlay == focusAllowsOverlay && _lastModeAllowsOverlay == modeAllowsOverlay && Math.Abs(_lastCanvasWidth - width) < .1 && Math.Abs(_lastCanvasHeight - height) < .1) return;
+			_lastFocusAllowsOverlay = focusAllowsOverlay; _lastModeAllowsOverlay = modeAllowsOverlay; _lastCanvasWidth = width; _lastCanvasHeight = height; RefreshOverlay();
 		}
 
 		private void TryAttachUiComponents()
@@ -422,9 +478,25 @@ namespace HistoryCombatSimulation
 		private MenuItem BuildMenu()
 		{
 			var root = new MenuItem { Header = "History Combat Simulation" };
-			_enabledMenuItem = new MenuItem { Header = "Enabled", IsCheckable = true, IsChecked = _settings.Enabled }; _enabledMenuItem.Click += (_, __) => { lock(_stateSync) { _settings.Enabled = _enabledMenuItem.IsChecked; ApplyEnabledState(); _settingsWindow?.SyncMenuOptions(); _settings.Save(); RefreshOverlay(); } };
+			_enabledMenuItem = new MenuItem { Header = "Enabled", IsCheckable = true, IsChecked = _settings.Enabled };
+			_enabledMenuItem.Click += (_, __) =>
+			{
+				try
+				{
+					lock(_stateSync) { if(!_loaded) return; _settings.Enabled = _enabledMenuItem.IsChecked; ApplyEnabledState(); _settingsWindow?.SyncMenuOptions(); _settings.Save(); RefreshOverlay(); }
+				}
+				catch(Exception ex) { PluginLog.Error("menu action failed", ex); }
+			};
 			var settings = new MenuItem { Header = "Settings" }; settings.Click += (_, __) => ShowSettings();
-			_lockMenuItem = new MenuItem { Header = "Lock overlay position", IsCheckable = true, IsChecked = _settings.LockOverlayPosition }; _lockMenuItem.Click += (_, __) => { lock(_stateSync) { _settings.LockOverlayPosition = _lockMenuItem.IsChecked; _settingsWindow?.SyncMenuOptions(); _settings.Save(); RefreshOverlay(); } };
+			_lockMenuItem = new MenuItem { Header = "Lock overlay position", IsCheckable = true, IsChecked = _settings.LockOverlayPosition };
+			_lockMenuItem.Click += (_, __) =>
+			{
+				try
+				{
+					lock(_stateSync) { if(!_loaded) return; _settings.LockOverlayPosition = _lockMenuItem.IsChecked; _settingsWindow?.SyncMenuOptions(); _settings.Save(); RefreshOverlay(); }
+				}
+				catch(Exception ex) { PluginLog.Error("menu action failed", ex); }
+			};
 			root.Items.Add(_enabledMenuItem); root.Items.Add(_lockMenuItem); root.Items.Add(settings); return root;
 		}
 

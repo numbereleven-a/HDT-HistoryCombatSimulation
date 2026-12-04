@@ -43,6 +43,7 @@ namespace HistoryCombatSimulation
 		private int? _visibleRows;
 		private readonly IReadOnlyList<CombatRow> _previewRows = CreatePreviewRows();
 		private bool _dragging;
+		private bool _dragMoved;
 		private Point _dragStart;
 		private double _dragLeft;
 		private double _dragTop;
@@ -64,11 +65,11 @@ namespace HistoryCombatSimulation
 		public HistoryOverlay()
 		{
 			_visual = new Border { Background = _background, CornerRadius = new CornerRadius(5), Padding = new Thickness(7), IsHitTestVisible = true };
-			_title.ToolTip = "Anomaly markers appear when the most likely result did not happen: ! above 50%, !! at least 80%, !!! at least 95% expected probability by default.";
+			_header.ToolTip = "Anomaly markers appear when the most likely result did not happen: ! above 50%, !! at least 80%, !!! at least 95% expected probability by default.";
 			var headerContent = new DockPanel(); DockPanel.SetDock(_collapse, Dock.Right); headerContent.Children.Add(_collapse); headerContent.Children.Add(_title); _header.Background = _headerBackground; _header.Child = headerContent; _content.Children.Add(_header); _content.Children.Add(_summary); _content.Children.Add(_columns); _content.Children.Add(_older); _content.Children.Add(_rows);
 			_visual.Child = _content; _layer.Children.Add(_visual); _layer.Children.Add(_scroll);
 			_scroll.ValueChanged += (_, __) => { if(!_changingScroll && _lastSettings != null) RenderViewport(_lastRows, _lastSettings); };
-			_visual.MouseLeftButtonDown += BeginDrag; _visual.MouseMove += Drag; _visual.MouseLeftButtonUp += EndDrag; _visual.LostMouseCapture += (_, __) => _dragging = false;
+			_visual.MouseLeftButtonDown += BeginDrag; _visual.MouseMove += Drag; _visual.MouseLeftButtonUp += EndDrag; _visual.LostMouseCapture += (_, __) => FinishDrag(releaseCapture: false);
 			_collapse.Click += (_, __) => ToggleCollapsed();
 		}
 
@@ -95,6 +96,7 @@ namespace HistoryCombatSimulation
 			if(!_attached)
 				return;
 			_dragging = false;
+			_dragMoved = false;
 			if(_visual.IsMouseCaptured) _visual.ReleaseMouseCapture();
 			OverlayExtensions.SetIsOverlayHitTestVisible(_scroll, false);
 			OverlayExtensions.SetIsOverlayHitTestVisible(_collapse, false);
@@ -104,6 +106,11 @@ namespace HistoryCombatSimulation
 			_changingScroll = true;
 			_scroll.Value = 0;
 			_changingScroll = false;
+			_lastRowCount = 0;
+			_visibleRows = null;
+			_normalExpandedWidth = double.NaN;
+			_compactCollapsedLeft = double.NaN;
+			_appliedCanvasWidth = double.NaN;
 			_rows.Children.Clear();
 			_rowVisuals.Clear();
 			_lastRows = Array.Empty<CombatRow>();
@@ -150,7 +157,7 @@ namespace HistoryCombatSimulation
 			var displayRows = preview ? _previewRows : rows;
 			settings.Normalize(); _lastRows = displayRows; _lastSettings = settings;
 			ApplyLayoutDensity(settings.Layout);
-			_title.ToolTip = settings.StrictAnomalies ? "Strict anomalies: one unique most likely result did not happen. ! for any miss, !! from 80%, !!! from 95%. Equal highest chances are not marked." : "Anomaly markers appear when the most likely result did not happen: ! above the configured light threshold, !! above the strong threshold, !!! above the extreme threshold.";
+			_header.ToolTip = settings.StrictAnomalies ? "Strict anomalies: one unique most likely result did not happen. ! for any miss, !! from 80%, !!! from 95%. Equal highest chances are not marked." : "Anomaly markers appear when the most likely result did not happen: ! above the configured light threshold, !! above the strong threshold, !!! above the extreme threshold.";
 			if(preview)
 				foreach(var row in displayRows) row.Anomaly = AnomalyClassifier.Classify(row.Outcome, row.Probabilities, settings.GetThresholds(), settings.StrictAnomalies);
 			var currentRowIdentities = new HashSet<long>(displayRows.Select(row => row.Identity));
@@ -303,10 +310,15 @@ namespace HistoryCombatSimulation
 			var canvas = _canvas;
 			if(canvas == null || _lastSettings == null || _lastSettings.LockOverlayPosition || _collapse.IsMouseOver)
 				return;
+			var dragLeft = Canvas.GetLeft(_layer);
+			var dragTop = Canvas.GetTop(_layer);
+			if(!IsFinite(dragLeft) || !IsFinite(dragTop))
+				return;
 			_dragging = true;
+			_dragMoved = false;
 			_dragStart = e.GetPosition(canvas);
-			_dragLeft = Canvas.GetLeft(_layer);
-			_dragTop = Canvas.GetTop(_layer);
+			_dragLeft = dragLeft;
+			_dragTop = dragTop;
 			_visual.CaptureMouse();
 			e.Handled = true;
 		}
@@ -399,18 +411,27 @@ namespace HistoryCombatSimulation
 					left);
 			}
 			_lastSettings.SetPosition(horizontalOffset, top);
+			_dragMoved = true;
 			e.Handled = true;
 		}
 
 		private void EndDrag(object sender, MouseButtonEventArgs e)
 		{
 			if(!_dragging) return;
+			FinishDrag(releaseCapture: true);
+			e.Handled = true;
+		}
+
+		private void FinishDrag(bool releaseCapture)
+		{
+			if(!_dragging) return;
 			_dragging = false;
-			_visual.ReleaseMouseCapture();
+			if(releaseCapture && _visual.IsMouseCaptured) _visual.ReleaseMouseCapture();
+			if(!_dragMoved) return;
+			_dragMoved = false;
 			_lastSettings?.Normalize();
 			if(_lastSettings != null)
 				PositionChanged?.Invoke(this, new OverlayPositionChangedEventArgs(_lastSettings.HorizontalOffset, _lastSettings.VerticalOffset));
-			e.Handled = true;
 		}
 
 		private void ConfigureColumnHeader(HistoryLayout layout, bool showHero, bool showDamage)
@@ -508,7 +529,6 @@ namespace HistoryCombatSimulation
 			private string? _loadedHeroCardId;
 			private Card? _loadedHeroCard;
 			private bool _usingPreferredPortrait;
-			private bool _portraitDownloadInFlight;
 			private bool _portraitDownloadAttempted;
 			private int _portraitRequestId;
 
@@ -530,7 +550,7 @@ namespace HistoryCombatSimulation
 				{
 					if(!string.Equals(_loadedHeroCardId, row.Snapshot.HeroCardId, StringComparison.Ordinal))
 					{
-						_loadedHeroCardId = row.Snapshot.HeroCardId; _loadedHeroCard = Database.GetCardFromId(_loadedHeroCardId); _portraitRequestId++; _portraitDownloadInFlight = false; _portraitDownloadAttempted = false; SetBestCachedPortrait(_loadedHeroCard);
+						_loadedHeroCardId = row.Snapshot.HeroCardId; _loadedHeroCard = Database.GetCardFromId(_loadedHeroCardId); _portraitRequestId++; _portraitDownloadAttempted = false; SetBestCachedPortrait(_loadedHeroCard);
 					}
 					else if(!_usingPreferredPortrait && _loadedHeroCard != null)
 					{
@@ -561,8 +581,8 @@ namespace HistoryCombatSimulation
 
 			private async void RequestMissingPortrait(Card card)
 			{
-				var downloader = AssetDownloaders.cardPortraitDownloader; if(downloader == null || _portraitDownloadInFlight || _portraitDownloadAttempted) return;
-				var requestId = _portraitRequestId; _portraitDownloadInFlight = true; _portraitDownloadAttempted = true;
+				var downloader = AssetDownloaders.cardPortraitDownloader; if(downloader == null || _portraitDownloadAttempted) return;
+				var requestId = _portraitRequestId; _portraitDownloadAttempted = true;
 				try
 				{
 					var portrait = await downloader.GetAssetData(card);
@@ -570,7 +590,6 @@ namespace HistoryCombatSimulation
 					PortraitImage.Source = portrait; PortraitImage.Stretch = Stretch.Uniform; Portrait.Background = Brushes.Black; _usingPreferredPortrait = true;
 				}
 				catch(Exception ex) { LogPortraitFailureOnce(ex); }
-				finally { if(requestId == _portraitRequestId) _portraitDownloadInFlight = false; }
 			}
 
 			private static void LogPortraitFailureOnce(Exception exception)
