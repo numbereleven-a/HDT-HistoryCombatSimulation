@@ -20,7 +20,12 @@ namespace HistoryCombatSimulation
 		private SimulationProbabilities? _recoveryCandidate;
 		private int _stableRecoveryChecks;
 
-		public void BeginCombat(bool guardedRecovery = false) { _active = true; _resetObserved = false; _lastPublished = null; _guardedRecovery = guardedRecovery; _recoveryCandidate = null; _stableRecoveryChecks = 0; }
+		internal bool NeedsConfirmation => _guardedRecovery;
+		public void BeginCombat(bool guardedRecovery = false, bool resetObserved = false)
+		{
+			_active = true; _resetObserved = resetObserved; _lastPublished = null;
+			_guardedRecovery = guardedRecovery; _recoveryCandidate = null; _stableRecoveryChecks = 0;
+		}
 		public void EnableGuardedRecovery() { _guardedRecovery = _lastPublished == null; _recoveryCandidate = null; _stableRecoveryChecks = 0; }
 		public void ClearPublished() { _lastPublished = null; }
 		public void EndCombat() { BeginCombat(); _active = false; }
@@ -37,7 +42,7 @@ namespace HistoryCombatSimulation
 			if(IsPlaceholder(win) || IsPlaceholder(tie) || IsPlaceholder(loss))
 			{
 				// A partial update or a shopping placeholder is not a current combat reset.
-				if(combatState && IsPlaceholder(win) && IsPlaceholder(tie) && IsPlaceholder(loss)) _resetObserved = true;
+				if(combatState && IsReset(win, tie, loss)) _resetObserved = true;
 				_recoveryCandidate = null; _stableRecoveryChecks = 0; return false;
 			}
 			// Repeated values establish stability, never ownership of a new combat.
@@ -56,6 +61,7 @@ namespace HistoryCombatSimulation
 			_lastPublished = result; _guardedRecovery = false; return true;
 		}
 
+		internal static bool IsReset(string? win, string? tie, string? loss) => IsPlaceholder(win) && IsPlaceholder(tie) && IsPlaceholder(loss);
 		private static bool IsPlaceholder(string? value) => string.IsNullOrWhiteSpace(value) || value!.Trim() == "-";
 	}
 }

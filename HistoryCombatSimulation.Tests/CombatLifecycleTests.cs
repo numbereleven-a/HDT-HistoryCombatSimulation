@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Reflection;
 using System.Threading;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Threading;
 using HistoryCombatSimulation;
 
@@ -65,6 +66,8 @@ internal static class CombatLifecycleTests
 	public static void RecoveryRequiresResetAndContinuousCompleteValues()
 	{
 		var gate = new BobsBuddyCaptureGate();
+		gate.BeginCombat(guardedRecovery: true, resetObserved: true);
+		Check(!Read(gate) && Read(gate), "a reset observed before the opponent arrives allows guarded recovery");
 		for(var combat = 0; combat < 2; combat++)
 		{
 			gate.BeginCombat(true);
@@ -86,6 +89,38 @@ internal static class CombatLifecycleTests
 		gate.BeginCombat(true);
 		for(var index = 0; index < 3; index++)
 			Check(!gate.TryCapture(BobsBuddyCaptureState.Shopping, true, true, "60%", "10%", "30%", CultureInfo.InvariantCulture, out _, guardedCheck: true, allowPostCombatState: true), "late recovery also requires the combat reset");
+	}
+
+	public static void CollapsedCompactFollowsCanvasWidth()
+	{
+		var overlay = new HistoryOverlay();
+		var canvas = new Canvas();
+		var layer = (FrameworkElement)Field(typeof(HistoryOverlay), "_layer").GetValue(overlay)!;
+		var button = (Button)Field(typeof(HistoryOverlay), "_collapse").GetValue(overlay)!;
+		canvas.Children.Add(layer);
+		Field(typeof(HistoryOverlay), "_canvas").SetValue(overlay, canvas);
+		Field(typeof(HistoryOverlay), "_attached").SetValue(overlay, true);
+		var settings = new PluginSettings { Layout = HistoryLayout.Compact, Side = OverlaySide.Right, ShowHeroColumn = false, ShowOverlayPreview = true };
+		void Resize(int width)
+		{
+			canvas.Measure(new Size(width, 1080));
+			canvas.Arrange(new Rect(0, 0, width, 1080));
+			overlay.Update(Array.Empty<CombatRow>(), settings, true);
+			canvas.Measure(new Size(width, 1080));
+			canvas.Arrange(new Rect(0, 0, width, 1080));
+		}
+		Resize(1920);
+		var original = button.TranslatePoint(new Point(), canvas);
+		var toggle = typeof(HistoryOverlay).GetMethod("ToggleCollapsed", BindingFlags.NonPublic | BindingFlags.Instance)!;
+		toggle.Invoke(overlay, null);
+		Resize(1920);
+		Check(button.TranslatePoint(new Point(), canvas) == original, "collapsing keeps the button under the pointer");
+		Resize(1280);
+		var resized = button.TranslatePoint(new Point(), canvas);
+		Check(Math.Abs(original.X - resized.X - 640) < .1, "collapsed button follows the new right edge");
+		toggle.Invoke(overlay, null);
+		Resize(1280);
+		Check(button.TranslatePoint(new Point(), canvas) == resized, "expanding keeps the button under the pointer");
 	}
 
 	public static void SimulationEventsCannotCrossBindings()

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
@@ -38,7 +39,7 @@ namespace HistoryCombatSimulation
 		private CombatSnapshot? _activeSnapshot;
 		private bool _activeSnapshotHasReliableStart;
 		private bool _observedCombatStart;
-		private bool _damageObservedBeforeSnapshot;
+		private readonly List<(int Turn, PredamageInfo Hit)> _earlyHits = new();
 		private int _friendlyDamageAmount;
 		private int _opponentDamageAmount;
 		private int? _awaitingDefinitiveResultTurn;
@@ -136,7 +137,7 @@ namespace HistoryCombatSimulation
 		{
 			_matchEpoch++;
 			_insideSoloMatch = false; _wasCombat = null; _activeSnapshot = null;
-			_activeSnapshotHasReliableStart = false; _observedCombatStart = false; _damageObservedBeforeSnapshot = false;
+			_activeSnapshotHasReliableStart = false; _observedCombatStart = false; _earlyHits.Clear();
 			_friendlyDamageAmount = 0; _opponentDamageAmount = 0; _reconnectRecoveryActive = false;
 			_trackingEnabled = false; _waitingForNextGameStart = false; _skippedCombatTurn = null; _updateFailureLogged = false;
 			_missingSimulationPoll.Reset(); _attachRetry.Restart();
@@ -173,8 +174,7 @@ namespace HistoryCombatSimulation
 				if(!isSoloBattlegrounds && _gameStartGate.IsPending && _game.IsUnsupportedActiveMatch)
 				{
 					_gameStartGate.Reset();
-					StopLateSimulationRecovery(); ClearAwaitingDefinitiveResult(); ClearUnknownOutcomeRecovery();
-					if(_tracker.RetainingCompletedMatch) _tracker.StartNewMatch();
+					StartMatch(solo: false);
 				}
 				if(!_soloMatchReentryGate.ShouldTrack(isSoloBattlegrounds))
 				{
@@ -182,16 +182,25 @@ namespace HistoryCombatSimulation
 				}
 				var gameStartDecision = _gameStartGate.Resolve(isSoloBattlegrounds, _game.IsReconnect, _uptime.ElapsedMilliseconds);
 				if(gameStartDecision == GameStartDecision.Wait) { PumpOverlay(); return; }
-				if(gameStartDecision == GameStartDecision.StartNewMatch || !_insideSoloMatch) StartSoloMatch();
-				else if(gameStartDecision == GameStartDecision.ContinueExistingMatch && _activeSnapshot != null && CombatTurnBoundary.HasAdvanced(_activeSnapshot.Turn, _game.Turn)) FinalizeInterruptedCombat();
+				var resuming = gameStartDecision == GameStartDecision.ContinueExistingMatch;
+				if(gameStartDecision == GameStartDecision.StartNewMatch || !_insideSoloMatch) StartMatch(solo: true);
+				else if(resuming && _activeSnapshot != null && CombatTurnBoundary.HasAdvanced(_activeSnapshot.Turn, _game.Turn)
+					&& (combat || _game.Turn > _activeSnapshot.Turn + 1))
+					FinalizeInterruptedCombat();
 
 				var enteredCombat = _wasCombat == false && combat;
-				if(enteredCombat) { StopLateSimulationRecovery(); _observedCombatStart = true; _damageObservedBeforeSnapshot = false; _skippedCombatTurn = null; }
+				if(enteredCombat) { StopLateSimulationRecovery(); _observedCombatStart = true; _skippedCombatTurn = null; }
+				if(resuming && _activeSnapshot == null) _observedCombatStart = false;
 				if(combat && _wasCombat != true) ClearUnknownOutcomeRecovery();
 				if(_activeSnapshot != null && _combatTurnAdvanceGate.ShouldRollOver(_activeSnapshot.Turn, _game.Turn, combat, _uptime.ElapsedMilliseconds)) FinalizeInterruptedCombat();
-				if(combat && _activeSnapshot == null && _skippedCombatTurn != _game.Turn) TryBeginCombat(_observedCombatStart && !_damageObservedBeforeSnapshot);
-				if(combat && _activeSnapshot != null && _game.IsReconnect && !_reconnectRecoveryActive) { _reconnectRecoveryActive = true; _missingSimulationPoll.Restart(); InvokeUi(_bobsBuddy.EnableGuardedRecovery, requireCapture: true); }
-				if(combat && _activeSnapshot != null && !_tracker.ActiveRowHasSimulation && _missingSimulationPoll.ElapsedMilliseconds >= (_reconnectRecoveryActive ? 10000 : 2000)) { _missingSimulationPoll.Restart(); InvokeUi(_bobsBuddy.PollRecovery, requireCapture: true); }
+				if(combat && _activeSnapshot == null && _skippedCombatTurn != _game.Turn) TryBeginCombat();
+				if(_activeSnapshot != null && _game.IsReconnect && !_reconnectRecoveryActive) { _reconnectRecoveryActive = true; _missingSimulationPoll.Restart(); InvokeUi(_bobsBuddy.EnableGuardedRecovery, requireCapture: true); }
+				if(combat && _activeSnapshot != null && _missingSimulationPoll.ElapsedMilliseconds >= (_reconnectRecoveryActive ? 10000 : 2000)
+					&& (!_tracker.ActiveRowHasSimulation || _bobsBuddy.NeedsConfirmation))
+				{
+					_missingSimulationPoll.Restart();
+					InvokeUi(_bobsBuddy.PollRecovery, requireCapture: true);
+				}
 				if(_wasCombat == true && !combat) FinalizeActiveCombat();
 				if(!combat) TryRecoverUnknownOutcome();
 				_wasCombat = combat; _updateFailureLogged = false; PumpOverlay();
@@ -208,17 +217,28 @@ namespace HistoryCombatSimulation
 			}
 		}
 
-		private void StartSoloMatch()
+		private void StartMatch(bool solo)
 		{
-			_matchEpoch++; _insideSoloMatch = true; _wasCombat = null; _activeSnapshot = null; _activeSnapshotHasReliableStart = false; _observedCombatStart = false; _damageObservedBeforeSnapshot = false; _reconnectRecoveryActive = false; _skippedCombatTurn = null; _combatTurnAdvanceGate.Reset(); StopLateSimulationRecovery(); ClearAwaitingDefinitiveResult(); ClearUnknownOutcomeRecovery(); _tracker.StartNewMatch();
+			_matchEpoch++; _insideSoloMatch = solo; _wasCombat = null; _activeSnapshot = null;
+			_activeSnapshotHasReliableStart = false; _observedCombatStart = false; _earlyHits.Clear();
+			_friendlyDamageAmount = 0; _opponentDamageAmount = 0;
+			_reconnectRecoveryActive = false; _skippedCombatTurn = null; _missingSimulationPoll.Reset();
+			_combatTurnAdvanceGate.Reset(); StopLateSimulationRecovery();
+			_bobsBuddy.StartMatch(_matchEpoch);
+			ClearAwaitingDefinitiveResult(); ClearUnknownOutcomeRecovery(); _tracker.StartNewMatch();
 		}
 
-		private void TryBeginCombat(bool reliableStart)
+		private void TryBeginCombat()
 		{
 			var snapshot = _game.SnapshotCombat(); if(snapshot == null) return;
 			var row = _tracker.BeginCombat(snapshot); if(row == null) { _skippedCombatTurn = snapshot.Turn; return; }
 			StopLateSimulationRecovery(); ClearUnknownOutcomeRecovery();
-			_activeSnapshot = row.Snapshot; _activeSnapshotHasReliableStart = reliableStart; _friendlyDamageAmount = 0; _opponentDamageAmount = 0; ClearAwaitingDefinitiveResult();
+			_activeSnapshot = row.Snapshot;
+			_activeSnapshotHasReliableStart = _observedCombatStart && _earlyHits.Count == 0;
+			_friendlyDamageAmount = 0; _opponentDamageAmount = 0; ClearAwaitingDefinitiveResult();
+			foreach(var hit in _earlyHits)
+				if(hit.Turn == snapshot.Turn) RecordDamage(hit.Hit, snapshot);
+			_earlyHits.Clear();
 			_reconnectRecoveryActive = _game.IsReconnect; _missingSimulationPoll.Restart();
 			_bobsBuddy.BeginCombat(row.Snapshot.Turn, guardedRecovery: _reconnectRecoveryActive, matchEpoch: _matchEpoch);
 		}
@@ -230,7 +250,7 @@ namespace HistoryCombatSimulation
 			var outcome = CombatOutcomeResolver.ResolveObservedDamage(_friendlyDamageAmount, _opponentDamageAmount, out var damage);
 			_tracker.FinalizeCombat(snapshot.Turn, outcome, damage);
 			ClearAwaitingDefinitiveResult(); ClearUnknownOutcomeRecovery();
-			_activeSnapshot = null; _activeSnapshotHasReliableStart = false; _observedCombatStart = false; _damageObservedBeforeSnapshot = false;
+			_activeSnapshot = null; _activeSnapshotHasReliableStart = false; _observedCombatStart = false; _earlyHits.Clear();
 			_friendlyDamageAmount = 0; _opponentDamageAmount = 0; _missingSimulationPoll.Reset(); _reconnectRecoveryActive = false;
 		}
 
@@ -240,15 +260,15 @@ namespace HistoryCombatSimulation
 			if(snapshot == null)
 			{
 				_observedCombatStart = false;
-				_damageObservedBeforeSnapshot = false;
+				_earlyHits.Clear();
 				return;
 			}
 			var forceUncertain = !_activeSnapshotHasReliableStart;
 			var evidence = _game.GetOutcomeEvidence(snapshot, _friendlyDamageAmount, _opponentDamageAmount, forceUncertain);
 			var outcome = CombatOutcomeResolver.Resolve(evidence, definitiveMatchResult);
 			var damage = CombatOutcomeResolver.ResolveDamage(outcome, evidence);
-			var simulationMissing = !_tracker.ActiveRowHasSimulation;
-			if(simulationMissing) StartLateSimulationRecovery(snapshot.Turn); else _bobsBuddy.EndCombat();
+			if(!_tracker.ActiveRowHasSimulation || _bobsBuddy.NeedsConfirmation) StartLateSimulationRecovery(snapshot.Turn);
+			else _bobsBuddy.EndCombat();
 			_tracker.FinalizeCombat(snapshot.Turn, outcome, damage);
 			if(!definitiveMatchResult.HasValue && outcome == CombatOutcome.Unknown)
 			{
@@ -271,7 +291,7 @@ namespace HistoryCombatSimulation
 			_activeSnapshot = null;
 			_activeSnapshotHasReliableStart = false;
 			_observedCombatStart = false;
-			_damageObservedBeforeSnapshot = false;
+			_earlyHits.Clear();
 			_friendlyDamageAmount = 0;
 			_opponentDamageAmount = 0;
 			_missingSimulationPoll.Reset();
@@ -353,7 +373,7 @@ namespace HistoryCombatSimulation
 		private void ExitSoloMatch()
 		{
 			if(_activeSnapshot != null) FinalizeActiveCombat();
-			_insideSoloMatch = false; _wasCombat = null; _observedCombatStart = false; _damageObservedBeforeSnapshot = false; _reconnectRecoveryActive = false; _combatTurnAdvanceGate.Reset(); _missingSimulationPoll.Reset(); _unknownOutcomePoll.Reset();
+			_insideSoloMatch = false; _wasCombat = null; _observedCombatStart = false; _earlyHits.Clear(); _reconnectRecoveryActive = false; _combatTurnAdvanceGate.Reset(); _missingSimulationPoll.Reset(); _unknownOutcomePoll.Reset();
 			if(!_awaitingDefinitiveResultTurn.HasValue) ClearUnknownOutcomeRecovery();
 			if(!_tracker.EndMatch() && _tracker.SnapshotRows().Count == 0) RefreshOverlay();
 		}
@@ -413,11 +433,22 @@ namespace HistoryCombatSimulation
 		{
 			if(!_loaded) return;
 			if(!_trackingEnabled || _waitingForNextGameStart || _gameStartGate.IsPending || info?.Entity == null || info.Value <= 0) return;
-			if(_activeSnapshot == null) { if(_insideSoloMatch && _game.IsCombatPhase && info.Entity.IsHero) _damageObservedBeforeSnapshot = true; return; }
+			if(_activeSnapshot == null)
+			{
+				if(_insideSoloMatch && _game.IsCombatPhase && info.Entity.IsHero) _earlyHits.Add((_game.Turn, info));
+				return;
+			}
 			if(CombatTurnBoundary.HasAdvanced(_activeSnapshot.Turn, _game.Turn)) return;
+			RecordDamage(info, _activeSnapshot);
+		}
+
+		private void RecordDamage(PredamageInfo info, CombatSnapshot snapshot)
+		{
 			// HDT may repeat the same predicted hero-damage event. Combat applies one final
 			// hero hit per side, so keep the strongest observation instead of summing duplicates.
-			var target = _game.IdentifyDamageTarget(info.Entity, _activeSnapshot); if(target == DamageTarget.Friendly) _friendlyDamageAmount = Math.Max(_friendlyDamageAmount, info.Value); else if(target == DamageTarget.Opponent) _opponentDamageAmount = Math.Max(_opponentDamageAmount, info.Value);
+			var target = _game.IdentifyDamageTarget(info.Entity, snapshot);
+			if(target == DamageTarget.Friendly) _friendlyDamageAmount = Math.Max(_friendlyDamageAmount, info.Value);
+			else if(target == DamageTarget.Opponent) _opponentDamageAmount = Math.Max(_opponentDamageAmount, info.Value);
 		}
 
 		private void OnSimulationResult(object? sender, SimulationResultEventArgs e)

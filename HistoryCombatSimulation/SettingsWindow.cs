@@ -9,6 +9,7 @@ using System.Windows.Documents;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 
 namespace HistoryCombatSimulation
 {
@@ -26,7 +27,7 @@ namespace HistoryCombatSimulation
 		private readonly VersionChecker _versionChecker = new VersionChecker();
 		private readonly Version _installedVersion;
 		private readonly CancellationTokenSource _closeCancellation = new CancellationTokenSource();
-		private readonly TextBlock _versionText = new TextBlock { FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Foreground = Brushes.DimGray, TextTrimming = TextTrimming.CharacterEllipsis };
+		private readonly TextBlock _updateStatus = new TextBlock { FontSize = 11, Foreground = Brushes.DimGray, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed, Margin = new Thickness(10, 0, 12, 8) };
 		private bool _closed;
 		private readonly CheckBox _enabled = Check("Enabled");
 		private readonly CheckBox _summary = Check("Expected vs actual summary");
@@ -40,7 +41,7 @@ namespace HistoryCombatSimulation
 
 		public SettingsWindow(PluginSettings settings, Action<PluginSettings> applied, Version installedVersion)
 		{
-			_settings = settings; _applied = applied; _installedVersion = installedVersion; Title = "History Combat Simulation settings"; Width = 500; Height = 720; MinWidth = 500; MinHeight = 600; ResizeMode = ResizeMode.CanResize;
+			_settings = settings; _applied = applied; _installedVersion = installedVersion; Title = "History Combat Simulation settings"; Width = 640; Height = 720; MinWidth = 580; MinHeight = 600; ResizeMode = ResizeMode.CanResize;
 			_showPreview.ToolTip = "Show example combat rows when no combat history is available.";
 			ConfigureOwner();
 			var generalPanel = new StackPanel { Margin = new Thickness(14) };
@@ -68,19 +69,20 @@ namespace HistoryCombatSimulation
 			var resetRow = new DockPanel { Margin = new Thickness(4, 10, 4, 2) };
 			var reset = new Button { Content = "Reset visual settings", Width = 145, HorizontalAlignment = HorizontalAlignment.Left }; reset.Click += (_, __) => LoadVisualValues(new PluginSettings()); resetRow.Children.Add(reset); visualPanel.Children.Add(resetRow);
 
-			var footer = new Grid { Margin = new Thickness(4, 10, 4, 0) }; footer.ColumnDefinitions.Add(new ColumnDefinition()); footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+			var footer = new Grid { Margin = new Thickness(10, 6, 12, 6) }; footer.ColumnDefinitions.Add(new ColumnDefinition()); footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 			var versionRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
 			var checkUpdates = new Button { Content = "↻", Width = 22, Height = 20, Padding = new Thickness(0), ToolTip = "Check for updates", Margin = new Thickness(0, 0, 5, 0) };
 			checkUpdates.Click += async (_, __) => await CheckForUpdatesAsync(checkUpdates);
 			versionRow.Children.Add(checkUpdates);
-			_versionText.Text = "Version " + _installedVersion;
-			versionRow.Children.Add(_versionText); footer.Children.Add(versionRow);
+			versionRow.Children.Add(new TextBlock { Text = "Version " + _installedVersion, FontSize = 11, VerticalAlignment = VerticalAlignment.Center, Foreground = Brushes.DimGray });
+			footer.Children.Add(versionRow);
 			var buttons = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right }; Grid.SetColumn(buttons, 1);
+			buttons.Children.Add(CreateDonateButton());
 			var apply = new Button { Content = "Apply", Width = 72, Margin = new Thickness(4) }; apply.Click += (_, __) => Apply();
 			var ok = new Button { Content = "OK", Width = 72, Margin = new Thickness(4), IsDefault = true }; ok.Click += (_, __) => { Apply(); Close(); };
 			var cancel = new Button { Content = "Cancel", Width = 72, Margin = new Thickness(4) }; cancel.Click += (_, __) => Close();
 			buttons.Children.Add(apply); buttons.Children.Add(ok); buttons.Children.Add(cancel); footer.Children.Add(buttons);
-			var bottom = new StackPanel(); footer.Margin = new Thickness(6, 4, 18, 12); bottom.Children.Add(footer);
+			var bottom = new StackPanel(); bottom.Children.Add(footer); bottom.Children.Add(_updateStatus);
 			var root = new Grid(); root.RowDefinitions.Add(new RowDefinition()); root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 			var tabs = new TabControl { Margin = new Thickness(8, 8, 8, 0) };
 			tabs.Items.Add(new TabItem { Header = "Table", Content = new ScrollViewer { Content = generalPanel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto } });
@@ -88,6 +90,36 @@ namespace HistoryCombatSimulation
 			root.Children.Add(tabs); Grid.SetRow(bottom, 1); root.Children.Add(bottom);
 			Content = root; _strictAnomalies.Checked += (_, __) => UpdateAnomalySliderState(); _strictAnomalies.Unchecked += (_, __) => UpdateAnomalySliderState(); _backgroundMode.SelectionChanged += (_, __) => UpdateBackgroundOpacityState(); LoadValues(_settings.Snapshot());
 			Closed += (_, __) => { _closed = true; _closeCancellation.Cancel(); _closeCancellation.Dispose(); };
+		}
+
+		private Button CreateDonateButton()
+		{
+			var donateLabel = new StackPanel { Orientation = Orientation.Horizontal };
+			using (var stream = typeof(SettingsWindow).Assembly.GetManifestResourceStream("Coffee.png"))
+			{
+				var bitmap = BitmapFrame.Create(stream, BitmapCreateOptions.None, BitmapCacheOption.OnLoad);
+				// Clip the original screenshot to the cup and saucer.
+				var cup = new Image
+				{
+					Source = new CroppedBitmap(bitmap, new Int32Rect(20, 13, 28, 26)),
+					Width = 28, Height = 26,
+					Clip = Geometry.Parse("M7,4 Q7,-2 11,1 Q13,-1 15,1 Q19,-1 21,3 L24,5 C29,6 28,11 25,13 C34,26 -5,30 1,15 L4,12 L4,7 Q4,5 7,4 Z")
+				};
+				RenderOptions.SetBitmapScalingMode(cup, BitmapScalingMode.HighQuality);
+				donateLabel.Children.Add(new Viewbox { Child = cup, Height = 20, Margin = new Thickness(0, 0, 6, 0) });
+			}
+			donateLabel.Children.Add(new TextBlock { Text = "Donate", FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+			var about = new Button
+			{
+				Content = donateLabel,
+				Padding = new Thickness(5, 0, 5, 0),
+				VerticalContentAlignment = VerticalAlignment.Center,
+				MinWidth = 112,
+				Height = 28,
+				Margin = new Thickness(0, 0, 16, 0)
+			};
+			about.Click += (sender, args) => new AboutWindow(this).ShowDialog();
+			return about;
 		}
 
 		private void ConfigureOwner()
@@ -142,17 +174,19 @@ namespace HistoryCombatSimulation
 
 		private void SetUpdateStatus(string text, string? link)
 		{
-			_versionText.Inlines.Clear();
-			_versionText.Inlines.Add(new Run("Version " + _installedVersion + " — "));
-			if(link == null) { _versionText.Inlines.Add(new Run(text)); return; }
+			_updateStatus.Visibility = Visibility.Visible;
+			_updateStatus.Inlines.Clear();
+			if(link == null) { _updateStatus.Inlines.Add(new Run(text)); return; }
 			var hyperlink = new Hyperlink(new Run(text)) { NavigateUri = new Uri(link, UriKind.Absolute) };
-			hyperlink.RequestNavigate += (_, e) =>
-			{
-				try { Process.Start(new ProcessStartInfo(e.Uri.AbsoluteUri) { UseShellExecute = true }); }
-				catch(Exception ex) { PluginLog.Warn("release page could not be opened", ex); }
-			};
+			hyperlink.RequestNavigate += (_, e) => OpenPage(e.Uri.AbsoluteUri);
 			hyperlink.ToolTip = "Open the latest release download page";
-			_versionText.Inlines.Add(hyperlink);
+			_updateStatus.Inlines.Add(hyperlink);
+		}
+
+		internal static void OpenPage(string url)
+		{
+			try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
+			catch(Exception ex) { PluginLog.Warn("page could not be opened", ex); }
 		}
 
 		private void LoadValues(PluginSettings source)

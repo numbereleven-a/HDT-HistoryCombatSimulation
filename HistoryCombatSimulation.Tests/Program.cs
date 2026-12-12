@@ -30,7 +30,7 @@ internal static class Program
 		if(args.Contains("--lifecycle"))
 		{
 			var failures = 0;
-			foreach(var test in new Action[] { CombatLifecycleTests.StableOldPercentagesRemainUnknown, CombatLifecycleTests.RecoveryRequiresResetAndContinuousCompleteValues, CombatLifecycleTests.UnloadClearsCombatState, CombatLifecycleTests.SimulationEventsCannotCrossBindings, CombatLifecycleTests.QueuedUiWorkCannotCrossReload })
+			foreach(var test in new Action[] { CombatLifecycleTests.StableOldPercentagesRemainUnknown, CombatLifecycleTests.RecoveryRequiresResetAndContinuousCompleteValues, CombatLifecycleTests.UnloadClearsCombatState, CombatLifecycleTests.SimulationEventsCannotCrossBindings, CombatLifecycleTests.CollapsedCompactFollowsCanvasWidth, CombatLifecycleTests.QueuedUiWorkCannotCrossReload })
 				try { test(); Console.WriteLine("PASS " + test.Method.Name); }
 				catch(Exception ex) { failures++; Console.WriteLine("FAIL " + test.Method.Name + ": " + ex); }
 			return failures == 0 ? 0 : 1;
@@ -422,7 +422,7 @@ internal static class Program
 
 	private static void VersionAndMovementDefaultsAreStable()
 	{
-		Equal("1.4.4", PluginVersion.Display, "short displayed version"); Equal("1.4.4", PluginVersion.LocalRelease, "stable release label"); Equal("1.4.4", PluginVersion.Hdt.ToString(), "HDT version has no trailing zeroes");
+		Equal("1.4.5", PluginVersion.Display, "short displayed version"); Equal("1.4.5", PluginVersion.LocalRelease, "stable release label"); Equal("1.4.5", PluginVersion.Hdt.ToString(), "HDT version has no trailing zeroes");
 		Equal(PluginVersion.LocalRelease, typeof(PluginVersion).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion, "assembly informational version matches local release label");
 		var settings = new PluginSettings(); True(settings.LockOverlayPosition, "overlay movement is locked by default"); True(settings.ShowAnomalyStatus, "anomaly status is shown by default");
 		False(settings.ShowDamageColumn, "combat damage column is hidden by default"); True(settings.ShowHeroColumn, "hero column is shown by default");

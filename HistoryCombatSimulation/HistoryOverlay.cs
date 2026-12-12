@@ -16,7 +16,7 @@ namespace HistoryCombatSimulation
 {
 	public sealed class HistoryOverlay
 	{
-		private readonly Canvas _layer = new Canvas { Visibility = Visibility.Collapsed };
+		private readonly Canvas _layer = new Canvas { Visibility = Visibility.Collapsed, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
 		private readonly SolidColorBrush _background = new SolidColorBrush(Color.FromArgb(224, 18, 20, 23));
 		private readonly SolidColorBrush _headerBackground = new SolidColorBrush(Colors.Transparent);
 		private readonly ScaleTransform _scaleTransform = new ScaleTransform(1, 1);
@@ -198,7 +198,7 @@ namespace HistoryCombatSimulation
 				Position(settings);
 			if(_collapsed && settings.Layout == HistoryLayout.Compact)
 			{
-				if(positionInputChanged || !IsFinite(_compactCollapsedLeft))
+				if(positionInputChanged || !canvasWidthUnchanged || !IsFinite(_compactCollapsedLeft))
 					_compactCollapsedLeft = Canvas.GetLeft(_layer);
 				else
 					Canvas.SetLeft(_layer, _compactCollapsedLeft);
@@ -354,6 +354,9 @@ namespace HistoryCombatSimulation
 			_collapse.Content = _collapsed ? "+" : "−"; _collapse.ToolTip = _collapsed ? "Expand" : "Collapse";
 			if(_lastSettings != null && _lastRows.Count > 0)
 			{
+				// WPF can defer the children's visibility changes past the synchronous measurement.
+				_content.InvalidateMeasure();
+				_visual.InvalidateMeasure();
 				RenderViewport(_lastRows, _lastSettings);
 				if(expandingCompact && IsFinite(compactTargetLeft))
 					Canvas.SetLeft(_layer, compactTargetLeft);

@@ -13,9 +13,11 @@ namespace HistoryCombatSimulation
 		private readonly object _sync = new object();
 		private BobsBuddyPanel? _panel;
 		private int? _activeTurn;
+		private int? _earlyResetTurn;
 		private long _matchEpoch;
 		private long _generation;
 		public long Generation { get { lock(_sync) return _generation; } }
+		internal bool NeedsConfirmation { get { lock(_sync) return _gate.NeedsConfirmation; } }
 		public bool IsCurrent(SimulationResultEventArgs result)
 		{
 			lock(_sync) return IsCurrentLocked(result);
@@ -41,6 +43,7 @@ namespace HistoryCombatSimulation
 				{
 					if(ReferenceEquals(panel, _panel)) return panel != null;
 					if(_panel != null) _panel.PropertyChanged -= OnPropertyChanged;
+					_earlyResetTurn = null;
 					if(_activeTurn.HasValue) { _generation++; _gate.BeginCombat(true); }
 					_panel = null;
 					if(panel == null)
@@ -71,7 +74,18 @@ namespace HistoryCombatSimulation
 
 		public void BeginCombat(int turn, bool guardedRecovery = false, long matchEpoch = 0)
 		{
-			lock(_sync) { _generation++; _matchEpoch = matchEpoch; _activeTurn = turn; _postCombatRecovery = false; _gate.BeginCombat(guardedRecovery); }
+			lock(_sync)
+			{
+				var earlyReset = _earlyResetTurn == turn && _matchEpoch == matchEpoch;
+				_earlyResetTurn = null;
+				_generation++; _matchEpoch = matchEpoch; _activeTurn = turn; _postCombatRecovery = false;
+				_gate.BeginCombat(guardedRecovery || earlyReset, earlyReset);
+			}
+		}
+
+		internal void StartMatch(long matchEpoch)
+		{
+			lock(_sync) { _matchEpoch = matchEpoch; _earlyResetTurn = null; EndCombatLocked(); }
 		}
 
 		public void PollRecovery() => TryPublishSafely(guardedCheck: true, requirePostCombatRecovery: false);
@@ -105,7 +119,7 @@ namespace HistoryCombatSimulation
 		private SimulationResultEventArgs? TryPublishLocked(bool guardedCheck, bool requirePostCombatRecovery, object? expectedSender)
 		{
 			var panel = _panel;
-			if(panel == null || !_activeTurn.HasValue)
+			if(panel == null)
 				return null;
 			if(expectedSender != null && !ReferenceEquals(expectedSender, panel))
 				return null;
@@ -114,6 +128,17 @@ namespace HistoryCombatSimulation
 			var allowPostCombatState = _postCombatRecovery;
 			var state = MapState(panel.State);
 			var game = Core.Game;
+			// A combat reset can precede both OnUpdate and the opponent hero snapshot.
+			// Retain only the reset, never unbound percentages.
+			if(expectedSender != null && (!_activeTurn.HasValue || _postCombatRecovery)
+				&& state == BobsBuddyCaptureState.Combat && panel.ErrorState == BobsBuddyErrorState.None
+				&& game?.IsBattlegroundsCombatPhase == true && game.IsBattlegroundsSoloMatch && !game.IsBattlegroundsDuosMatch
+				&& BobsBuddyCaptureGate.IsReset(panel.WinRateDisplay, panel.TieRateDisplay, panel.LossRateDisplay))
+			{
+				var turn = game.GetTurnNumber();
+				if(turn > 0 && (!_activeTurn.HasValue || turn > _activeTurn.Value)) _earlyResetTurn = turn;
+			}
+			if(!_activeTurn.HasValue) return null;
 			if(game?.IsBattlegroundsCombatPhase == true && CombatTurnBoundary.HasAdvanced(_activeTurn.Value, game.GetTurnNumber()))
 			{
 				if(_postCombatRecovery) EndCombatLocked();
@@ -140,7 +165,7 @@ namespace HistoryCombatSimulation
 			lock(_sync)
 			{
 				if(_panel != null) _panel.PropertyChanged -= OnPropertyChanged;
-				_panel = null; EndCombatLocked();
+				_panel = null; _earlyResetTurn = null; EndCombatLocked();
 				_attachMisses = 0; _attachFailureLogged = false; _readFailureLogged = false;
 			}
 		}
