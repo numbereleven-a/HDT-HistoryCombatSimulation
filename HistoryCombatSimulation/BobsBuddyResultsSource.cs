@@ -57,6 +57,8 @@ namespace HistoryCombatSimulation
 					panel.PropertyChanged += OnPropertyChanged;
 					_attachMisses = 0;
 					_attachFailureLogged = false;
+					// The panel may already show placeholders and never notify us of the reset again.
+					ObserveReset(panel);
 				}
 				return true;
 			}
@@ -92,6 +94,19 @@ namespace HistoryCombatSimulation
 		public void BeginPostCombatRecovery() { lock(_sync) { if(_activeTurn.HasValue) _postCombatRecovery = true; } }
 		public void PollLateRecovery() => TryPublishSafely(guardedCheck: true, requirePostCombatRecovery: true);
 		public void EnableGuardedRecovery() { lock(_sync) _gate.EnableGuardedRecovery(); }
+		internal void DiscardEarlyReset() { lock(_sync) _earlyResetTurn = null; }
+
+		private void ObserveReset(BobsBuddyPanel panel)
+		{
+			var game = Core.Game;
+			if(panel.State != BobsBuddyState.Combat || panel.ErrorState != BobsBuddyErrorState.None
+				|| game?.IsBattlegroundsCombatPhase != true || !game.IsBattlegroundsSoloMatch || game.IsBattlegroundsDuosMatch
+				|| !BobsBuddyCaptureGate.IsReset(panel.WinRateDisplay, panel.TieRateDisplay, panel.LossRateDisplay)) return;
+			var turn = game.GetTurnNumber();
+			if(turn <= 0) return;
+			if(!_activeTurn.HasValue || turn > _activeTurn.Value) _earlyResetTurn = turn;
+			else if(turn == _activeTurn && !_postCombatRecovery) _gate.ObserveReset();
+		}
 
 		public void EndCombat() { lock(_sync) EndCombatLocked(); }
 		private void EndCombatLocked() { _generation++; _activeTurn = null; _postCombatRecovery = false; _gate.EndCombat(); }
@@ -130,18 +145,21 @@ namespace HistoryCombatSimulation
 			var game = Core.Game;
 			// A combat reset can precede both OnUpdate and the opponent hero snapshot.
 			// Retain only the reset, never unbound percentages.
-			if(expectedSender != null && (!_activeTurn.HasValue || _postCombatRecovery)
-				&& state == BobsBuddyCaptureState.Combat && panel.ErrorState == BobsBuddyErrorState.None
-				&& game?.IsBattlegroundsCombatPhase == true && game.IsBattlegroundsSoloMatch && !game.IsBattlegroundsDuosMatch
-				&& BobsBuddyCaptureGate.IsReset(panel.WinRateDisplay, panel.TieRateDisplay, panel.LossRateDisplay))
+			if(!_activeTurn.HasValue)
 			{
-				var turn = game.GetTurnNumber();
-				if(turn > 0 && (!_activeTurn.HasValue || turn > _activeTurn.Value)) _earlyResetTurn = turn;
+				if(expectedSender != null) ObserveReset(panel);
+				return null;
 			}
-			if(!_activeTurn.HasValue) return null;
-			if(game?.IsBattlegroundsCombatPhase == true && CombatTurnBoundary.HasAdvanced(_activeTurn.Value, game.GetTurnNumber()))
+			var turn = game?.GetTurnNumber() ?? 0;
+			if(game?.IsBattlegroundsCombatPhase == true && CombatTurnBoundary.HasAdvanced(_activeTurn.Value, turn))
 			{
+				if(expectedSender != null) ObserveReset(panel);
 				if(_postCombatRecovery) EndCombatLocked();
+				return null;
+			}
+			if(CombatTurnBoundary.PastFollowingShop(_activeTurn.Value, turn))
+			{
+				EndCombatLocked();
 				return null;
 			}
 			if(!_gate.TryCapture(state, panel.ErrorState == BobsBuddyErrorState.None, panel.PercentagesVisibility == Visibility.Visible, panel.WinRateDisplay, panel.TieRateDisplay, panel.LossRateDisplay, CultureInfo.CurrentCulture, out var probabilities, guardedCheck, allowPostCombatState) || probabilities == null)

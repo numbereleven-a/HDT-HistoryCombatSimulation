@@ -3,6 +3,7 @@ namespace HistoryCombatSimulation
 	public static class CombatTurnBoundary
 	{
 		public static bool HasAdvanced(int activeTurn, int currentTurn) => activeTurn > 0 && currentTurn > activeTurn;
+		public static bool PastFollowingShop(int activeTurn, int currentTurn) => activeTurn > 0 && currentTurn > activeTurn + 1;
 	}
 
 	public enum LateSimulationRecoveryAction { None, Poll, Stop }

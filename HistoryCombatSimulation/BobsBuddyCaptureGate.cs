@@ -28,6 +28,7 @@ namespace HistoryCombatSimulation
 		}
 		public void EnableGuardedRecovery() { _guardedRecovery = _lastPublished == null; _recoveryCandidate = null; _stableRecoveryChecks = 0; }
 		public void ClearPublished() { _lastPublished = null; }
+		internal void ObserveReset() { _resetObserved = true; _recoveryCandidate = null; _stableRecoveryChecks = 0; }
 		public void EndCombat() { BeginCombat(); _active = false; }
 
 		public bool TryCapture(BobsBuddyCaptureState state, bool errorFree, bool percentagesVisible, string? win, string? tie, string? loss, CultureInfo culture, out SimulationProbabilities? result, bool guardedCheck = false, bool allowPostCombatState = false)

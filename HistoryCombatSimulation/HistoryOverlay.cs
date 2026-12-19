@@ -192,11 +192,11 @@ namespace HistoryCombatSimulation
 			RenderViewport(displayRows, settings);
 			if(!_collapsed && settings.Layout == HistoryLayout.Normal)
 				_normalExpandedWidth = _visual.DesiredSize.Width;
-			if(!positionInputChanged && canvasWidthUnchanged && IsFinite(previousLeft))
+			if(IsFinite(previousLeft) && (_dragging || settings.Layout == HistoryLayout.Compact && !positionInputChanged && canvasWidthUnchanged))
 				PreserveTopLeft(settings, previousLeft, previousTop);
 			else
 				Position(settings);
-			if(_collapsed && settings.Layout == HistoryLayout.Compact)
+			if(!_dragging && _collapsed && settings.Layout == HistoryLayout.Compact)
 			{
 				if(positionInputChanged || !canvasWidthUnchanged || !IsFinite(_compactCollapsedLeft))
 					_compactCollapsedLeft = Canvas.GetLeft(_layer);
@@ -269,6 +269,9 @@ namespace HistoryCombatSimulation
 			_older.Visibility = start > 0 || newer > 0 ? Visibility.Visible : Visibility.Collapsed;
 			_older.Text = start > 0 && newer > 0 ? "+" + start + " older  •  +" + newer + " newer" : start > 0 ? "+" + start + " older" : newer > 0 ? "+" + newer + " newer" : string.Empty;
 			ApplyCollapsedVisibility(settings);
+			// Child visibility and column changes can still be queued when we measure the border.
+			_content.InvalidateMeasure();
+			_visual.InvalidateMeasure();
 			_visual.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
 			Canvas.SetLeft(_scroll, _visual.DesiredSize.Width + 2); Canvas.SetTop(_scroll, 4); _scroll.Height = Math.Max(20, _visual.DesiredSize.Height - 8);
 			_layer.Width = _visual.DesiredSize.Width + (_scroll.Visibility == Visibility.Visible ? 10 : 0); _layer.Height = _visual.DesiredSize.Height;
@@ -354,11 +357,10 @@ namespace HistoryCombatSimulation
 			_collapse.Content = _collapsed ? "+" : "−"; _collapse.ToolTip = _collapsed ? "Expand" : "Collapse";
 			if(_lastSettings != null && _lastRows.Count > 0)
 			{
-				// WPF can defer the children's visibility changes past the synchronous measurement.
-				_content.InvalidateMeasure();
-				_visual.InvalidateMeasure();
 				RenderViewport(_lastRows, _lastSettings);
-				if(expandingCompact && IsFinite(compactTargetLeft))
+				if(!compact && !_collapsed)
+					Position(_lastSettings);
+				else if(expandingCompact && IsFinite(compactTargetLeft))
 					Canvas.SetLeft(_layer, compactTargetLeft);
 				else if(compact && IsFinite(_compactCollapsedLeft))
 					Canvas.SetLeft(_layer, _compactCollapsedLeft);
@@ -399,21 +401,6 @@ namespace HistoryCombatSimulation
 			Canvas.SetLeft(_layer, left); Canvas.SetTop(_layer, top);
 			if(_collapsed && _lastSettings.Layout == HistoryLayout.Compact)
 				_compactCollapsedLeft = left;
-			var scaledWidth = _layer.Width * _lastSettings.Scale;
-			var horizontalOffset = OverlayPositionPolicy.HorizontalOffsetFromLeft(_lastSettings.Side, canvas.ActualWidth, scaledWidth, left);
-			if(_collapsed && _lastSettings.Layout == HistoryLayout.Compact)
-			{
-				var metrics = OverlayLayoutMetrics.For(HistoryLayout.Compact);
-				horizontalOffset = OverlayPositionPolicy.CompactDragHorizontalOffset(
-					_lastSettings.Side,
-					canvas.ActualWidth,
-					CompactExpandedWidth(_lastSettings),
-					CompactExpandedExtraWidth(_lastSettings, _lastRows.Count),
-					metrics.CompactCollapsedWidth,
-					_lastSettings.Scale,
-					left);
-			}
-			_lastSettings.SetPosition(horizontalOffset, top);
 			_dragMoved = true;
 			e.Handled = true;
 		}
@@ -432,9 +419,28 @@ namespace HistoryCombatSimulation
 			if(releaseCapture && _visual.IsMouseCaptured) _visual.ReleaseMouseCapture();
 			if(!_dragMoved) return;
 			_dragMoved = false;
-			_lastSettings?.Normalize();
-			if(_lastSettings != null)
-				PositionChanged?.Invoke(this, new OverlayPositionChangedEventArgs(_lastSettings.HorizontalOffset, _lastSettings.VerticalOffset));
+			var canvas = _canvas;
+			if(canvas == null || _lastSettings == null) return;
+			// A history update may have replaced the settings snapshot since the last mouse move.
+			var left = Canvas.GetLeft(_layer);
+			var top = Canvas.GetTop(_layer);
+			var scaledWidth = _layer.Width * _lastSettings.Scale;
+			var horizontalOffset = OverlayPositionPolicy.HorizontalOffsetFromLeft(_lastSettings.Side, canvas.ActualWidth, scaledWidth, left);
+			if(_collapsed && _lastSettings.Layout == HistoryLayout.Compact)
+			{
+				var metrics = OverlayLayoutMetrics.For(HistoryLayout.Compact);
+				horizontalOffset = OverlayPositionPolicy.CompactDragHorizontalOffset(
+					_lastSettings.Side,
+					canvas.ActualWidth,
+					CompactExpandedWidth(_lastSettings),
+					CompactExpandedExtraWidth(_lastSettings, _lastRows.Count),
+					metrics.CompactCollapsedWidth,
+					_lastSettings.Scale,
+					left);
+			}
+			_lastSettings.SetPosition(horizontalOffset, top);
+			_lastSettings.Normalize();
+			PositionChanged?.Invoke(this, new OverlayPositionChangedEventArgs(_lastSettings.HorizontalOffset, _lastSettings.VerticalOffset));
 		}
 
 		private void ConfigureColumnHeader(HistoryLayout layout, bool showHero, bool showDamage)

@@ -35,14 +35,14 @@ namespace HistoryCombatSimulation
 				Durability(friendly), Durability(opponent));
 		}
 
-		public OutcomeEvidence GetOutcomeEvidence(CombatSnapshot before, int friendlyDamageAmount, int opponentDamageAmount, bool forceUncertain = false, bool allowReconnectRecovery = false)
+		public OutcomeEvidence GetOutcomeEvidence(CombatSnapshot before, int friendlyDamageAmount, int opponentDamageAmount, bool forceUncertain = false)
 		{
 			var game = Core.Game;
 			TryScanHeroes(game?.Entities.Values, out var heroes);
 			var friendly = FindHero(heroes, GetLocalPlayerId());
 			var opponent = FindHero(heroes, before.OpponentPlayerId);
 			var friendlyAfter = Durability(friendly); var opponentAfter = Durability(opponent);
-			var uncertain = forceUncertain || IsReconnect && !allowReconnectRecovery || !before.FriendlyDurability.HasValue || !before.OpponentDurability.HasValue || !friendlyAfter.HasValue || !opponentAfter.HasValue;
+			var uncertain = forceUncertain || !before.FriendlyDurability.HasValue || !before.OpponentDurability.HasValue || !friendlyAfter.HasValue || !opponentAfter.HasValue;
 			return new OutcomeEvidence(before.FriendlyDurability, friendlyAfter, before.OpponentDurability, opponentAfter, friendlyDamageAmount > 0, opponentDamageAmount > 0, uncertain, friendlyDamageAmount, opponentDamageAmount);
 		}
 

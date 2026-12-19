@@ -91,7 +91,7 @@ internal static class CombatLifecycleTests
 			Check(!gate.TryCapture(BobsBuddyCaptureState.Shopping, true, true, "60%", "10%", "30%", CultureInfo.InvariantCulture, out _, guardedCheck: true, allowPostCombatState: true), "late recovery also requires the combat reset");
 	}
 
-	public static void CollapsedCompactFollowsCanvasWidth()
+	public static void OverlayAnchorsSurviveResizeAndRefresh()
 	{
 		var overlay = new HistoryOverlay();
 		var canvas = new Canvas();
@@ -105,7 +105,7 @@ internal static class CombatLifecycleTests
 		{
 			canvas.Measure(new Size(width, 1080));
 			canvas.Arrange(new Rect(0, 0, width, 1080));
-			overlay.Update(Array.Empty<CombatRow>(), settings, true);
+			overlay.Update(Array.Empty<CombatRow>(), settings.Snapshot(), true);
 			canvas.Measure(new Size(width, 1080));
 			canvas.Arrange(new Rect(0, 0, width, 1080));
 		}
@@ -121,6 +121,28 @@ internal static class CombatLifecycleTests
 		toggle.Invoke(overlay, null);
 		Resize(1280);
 		Check(button.TranslatePoint(new Point(), canvas) == resized, "expanding keeps the button under the pointer");
+
+		settings.Layout = HistoryLayout.Normal;
+		settings.LockOverlayPosition = false;
+		Resize(1280);
+		var normal = button.TranslatePoint(new Point(), canvas);
+		toggle.Invoke(overlay, null);
+		settings.ShowDamageColumn = true;
+		Resize(1280);
+		toggle.Invoke(overlay, null);
+		Resize(1280);
+		Check(button.TranslatePoint(new Point(), canvas) == normal, "adding damage while collapsed preserves the right anchor");
+
+		OverlayPositionChangedEventArgs? saved = null;
+		overlay.PositionChanged += (_, e) => saved = e;
+		Field(typeof(HistoryOverlay), "_dragging").SetValue(overlay, true);
+		Field(typeof(HistoryOverlay), "_dragMoved").SetValue(overlay, true);
+		Canvas.SetLeft(layer, 400);
+		Canvas.SetTop(layer, 200);
+		Resize(1280);
+		typeof(HistoryOverlay).GetMethod("FinishDrag", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(overlay, new object[] { false });
+		Check(saved != null && Math.Abs(saved.HorizontalOffset - (1280 - 400 - layer.Width)) < .1 && saved.VerticalOffset == 200,
+			"refresh during drag saves the displayed position");
 	}
 
 	public static void SimulationEventsCannotCrossBindings()
