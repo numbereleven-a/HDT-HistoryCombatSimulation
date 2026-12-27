@@ -167,12 +167,13 @@ namespace HistoryCombatSimulation
 				UpdateRangeButtons();
 
 				var culture = CultureInfo.CurrentCulture;
+				var combatWord = summary.CombatCount == 1 ? "combat" : "combats";
 				if(summary.MatchCount == 0)
 					_metaText.Text = "No recorded matches yet";
 				else if(summary.TotalStoredMatches > summary.MatchCount)
-					_metaText.Text = string.Format(culture, "Last {0} of {1} matches \u00B7 {2} combats", summary.MatchCount, summary.TotalStoredMatches, summary.CombatCount);
+					_metaText.Text = string.Format(culture, "Last {0} of {1} matches \u00B7 {2} {3}", summary.MatchCount, summary.TotalStoredMatches, summary.CombatCount, combatWord);
 				else
-					_metaText.Text = string.Format(culture, "{0} {1} \u00B7 {2} combats", summary.MatchCount, summary.MatchCount == 1 ? "match" : "matches", summary.CombatCount);
+					_metaText.Text = string.Format(culture, "{0} {1} \u00B7 {2} {3}", summary.MatchCount, summary.MatchCount == 1 ? "match" : "matches", summary.CombatCount, combatWord);
 
 				UpdateExpectedText(summary, culture);
 

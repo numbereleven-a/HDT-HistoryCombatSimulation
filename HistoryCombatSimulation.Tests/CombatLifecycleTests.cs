@@ -208,7 +208,21 @@ internal static class CombatLifecycleTests
 		Check(tracker.Rows[0].Outcome == CombatOutcome.Loss && tracker.Rows[0].CombatDamage == -12, "definitive match loss resolves final unknown row even after OnGameEnd");
 		var statsStore = (CombatStatsStore)Field(type, "_stats").GetValue(plugin)!;
 		Check(statsStore.StoredMatchCount == 1, "completed match is recorded to statistics");
-		Field(type, "_statsClearedEpoch").SetValue(plugin, 11L);
+		// Verify mid-match updates record live on each finalized combat without waiting for match end.
+		tracker.StartNewMatch();
+		Field(type, "_matchEpoch").SetValue(plugin, 12L);
+		Field(type, "_insideSoloMatch").SetValue(plugin, true);
+		tracker.BeginCombat(new CombatSnapshot(1, 2, 20, "HERO_01", false, 40, 40));
+		tracker.UpdateSimulation(1, new SimulationProbabilities(.7, .1, .2));
+		tracker.FinalizeCombat(1, CombatOutcome.Loss);
+		var liveRecorded = (bool)type.GetMethod("RecordCurrentMatchStats", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(plugin, null)!;
+		Check(liveRecorded && statsStore.StoredMatchCount == 2, "finalized mid-match combat records immediately without waiting for match end");
+		tracker.BeginCombat(new CombatSnapshot(2, 3, 30, "HERO_02", false, 40, 40));
+		tracker.UpdateSimulation(2, new SimulationProbabilities(.6, .1, .3));
+		tracker.FinalizeCombat(2, CombatOutcome.Win);
+		liveRecorded = (bool)type.GetMethod("RecordCurrentMatchStats", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(plugin, null)!;
+		Check(liveRecorded && statsStore.StoredMatchCount == 2, "subsequent combats update the active match in place without duplicating matches");
+		Field(type, "_statsClearedEpoch").SetValue(plugin, 12L);
 		statsStore.Clear();
 		var recorded = (bool)type.GetMethod("RecordCurrentMatchStats", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(plugin, null)!;
 		Check(!recorded && statsStore.StoredMatchCount == 0, "cleared match statistics are not resurrected for the same match epoch");

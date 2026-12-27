@@ -517,7 +517,15 @@ namespace HistoryCombatSimulation
 				if(_tracker.RetainingCompletedMatch && RecordCurrentMatchStats()) RefreshStatsUiIfActive();
 			}
 		}
-		private void OnHistoryChanged(object? sender, EventArgs e) { lock(_stateSync) RefreshOverlay(); }
+		private void OnHistoryChanged(object? sender, EventArgs e)
+		{
+			lock(_stateSync)
+			{
+				if(_insideSoloMatch || _tracker.RetainingCompletedMatch)
+					RecordCurrentMatchStats();
+				RefreshOverlay();
+			}
+		}
 		private void OnOverlayPositionChanged(object? sender, OverlayPositionChangedEventArgs e)
 		{
 			lock(_stateSync)

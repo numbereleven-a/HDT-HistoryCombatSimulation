@@ -502,7 +502,7 @@ internal static class Program
 
 	private static void VersionAndMovementDefaultsAreStable()
 	{
-		Equal("1.5", PluginVersion.Display, "short displayed version"); Equal("1.5", PluginVersion.LocalRelease, "stable release label"); Equal("1.5", PluginVersion.Hdt.ToString(), "HDT version has no trailing zeroes");
+		Equal("1.5.1", PluginVersion.Display, "short displayed version"); Equal("1.5.1", PluginVersion.LocalRelease, "stable release label"); Equal("1.5.1", PluginVersion.Hdt.ToString(), "HDT version has no trailing zeroes");
 		Equal(PluginVersion.LocalRelease, typeof(PluginVersion).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion, "assembly informational version matches local release label");
 		var settings = new PluginSettings(); True(settings.LockOverlayPosition, "overlay movement is locked by default"); True(settings.ShowAnomalyStatus, "anomaly status is shown by default");
 		False(settings.ShowDamageColumn, "combat damage column is hidden by default"); True(settings.ShowHeroColumn, "hero column is shown by default");
