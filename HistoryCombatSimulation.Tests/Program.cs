@@ -58,6 +58,7 @@ internal static class Program
 		ViewportChangesKeepTheNewestRowsVisible();
 		OverlayPositionRemainsStableWhenWidthChanges();
 		AnomaliesAndSummaryAreSymmetric();
+		StatisticsStoreAggregatesAnomaliesAndPersistsSafely();
 		VersionParsingAndManualUpdateCheck();
 		VersionAndMovementDefaultsAreStable();
 		UnlockingTheOverlayDoesNotEnablePreview();
@@ -349,6 +350,83 @@ internal static class Program
 		var comparable = AnomalyClassifier.Summarize(tracker.Rows); Equal(2, comparable.SampleSize, "summary excludes rows that are not comparable on both sides"); Equal(1, comparable.ActualWins, "actual summary uses the same eligible rows as expected");
 	}
 
+	private static void StatisticsStoreAggregatesAnomaliesAndPersistsSafely()
+	{
+		var store = new CombatStatsStore();
+		var tracker = new CombatHistoryTracker();
+		tracker.BeginCombat(Snapshot(1, 2)); tracker.UpdateSimulation(1, new SimulationProbabilities(.02, .02, .96)); tracker.FinalizeCombat(1, CombatOutcome.Win);
+		tracker.BeginCombat(Snapshot(2, 3)); tracker.UpdateSimulation(2, new SimulationProbabilities(.85, .10, .05)); tracker.FinalizeCombat(2, CombatOutcome.Tie);
+		tracker.BeginCombat(Snapshot(3, 4)); tracker.UpdateSimulation(3, new SimulationProbabilities(.60, .10, .30)); tracker.FinalizeCombat(3, CombatOutcome.Loss);
+		tracker.BeginCombat(Snapshot(4, 5)); tracker.UpdateSimulation(4, new SimulationProbabilities(.70, .10, .20)); tracker.FinalizeCombat(4, CombatOutcome.Win);
+		tracker.BeginCombat(Snapshot(5, 6)); tracker.FinalizeCombat(5, CombatOutcome.Loss);
+		True(store.RecordOrUpdateMatch(1, tracker.SnapshotRows()), "match with eligible rows is recorded");
+		Equal(1, store.StoredMatchCount, "first match stored");
+		tracker.UpdateSimulation(5, new SimulationProbabilities(.10, .10, .80));
+		True(store.RecordOrUpdateMatch(1, tracker.SnapshotRows()), "late match update replaces same epoch record");
+		False(store.RecordOrUpdateMatch(1, tracker.SnapshotRows()), "identical match update is a no-op");
+		Equal(1, store.StoredMatchCount, "same match epoch is never duplicated");
+
+		var thresholds = new AnomalyThresholds(.51, .80, .95);
+		var all = store.Summarize(100, thresholds, strict: true, onlyWinLossFlips: false);
+		Equal(1, all.MatchCount, "one recorded match");
+		Equal(5, all.CombatCount, "all five eligible combats included after late update");
+		Equal(1, all.Extreme.Lucky, "extreme lucky win");
+		Equal(0, all.Extreme.Unlucky, "no extreme unlucky");
+		Equal(0, all.VeryUnusual.Lucky, "no strong lucky");
+		Equal(1, all.VeryUnusual.Unlucky, "strong unlucky tie when expected win");
+		Equal(0, all.Unusual.Lucky, "no light lucky");
+		Equal(1, all.Unusual.Unlucky, "light unlucky loss");
+		Equal(-1, all.Total.Net, "overall anomaly net balance");
+
+		var pure = store.Summarize(100, thresholds, strict: true, onlyWinLossFlips: true);
+		Equal(5, pure.CombatCount, "pure W<->L filter keeps full combat count for actual vs expected");
+		Equal(0, pure.VeryUnusual.Unlucky, "tie anomaly excluded under Only W<->L");
+		Equal(1, pure.Extreme.Lucky, "pure L->W flip kept");
+		Equal(1, pure.Unusual.Unlucky, "pure W->L flip kept");
+		Equal(0, pure.Total.Net, "pure net balance");
+
+		var match2 = new CombatHistoryTracker();
+		match2.BeginCombat(Snapshot(1, 2)); match2.UpdateSimulation(1, new SimulationProbabilities(.34, .33, .33)); match2.FinalizeCombat(1, CombatOutcome.Loss);
+		True(store.RecordOrUpdateMatch(2, match2.SnapshotRows()), "second match recorded");
+		var lastOneStrict = store.Summarize(1, thresholds, strict: true, onlyWinLossFlips: false);
+		Equal(1, lastOneStrict.MatchCount, "range slice limits match count");
+		Equal(2, lastOneStrict.TotalStoredMatches, "total stored matches reported");
+		Equal(1, lastOneStrict.Unusual.Unlucky, "strict mode counts 34% miss");
+		var lastOneNormal = store.Summarize(1, thresholds, strict: false, onlyWinLossFlips: false);
+		Equal(0, lastOneNormal.Unusual.Unlucky, "normal mode ignores <=50% miss on recomputation");
+
+		var tempPath = Path.Combine(Path.GetTempPath(), "hcs-stats-test-" + Guid.NewGuid().ToString("N") + ".xml");
+		try
+		{
+			store.Save(tempPath);
+			var reloaded = CombatStatsStore.Load(tempPath);
+			Equal(2, reloaded.StoredMatchCount, "persisted matches reload cleanly");
+			var reloadedSummary = reloaded.Summarize(100, thresholds, strict: true, onlyWinLossFlips: false);
+			Equal(6, reloadedSummary.CombatCount, "reloaded combat count matches");
+			Equal(1, reloadedSummary.Extreme.Lucky, "reloaded extreme lucky matches");
+			Equal(2, reloadedSummary.Unusual.Unlucky, "reloaded unusual unlucky matches");
+
+			File.WriteAllText(tempPath, "<CombatStatistics><m><c w=\"NaN\" t=\"0\" l=\"1\" o=\"Win\"/><c w=\"0.8\" t=\"0.8\" l=\"0\" o=\"Win\"/><c w=\"0.5\" t=\"0.2\" l=\"0.3\" o=\"Unknown\"/><c w=\"0.6\" t=\"0.1\" l=\"0.3\" o=\"Loss\"/></m><m><c w=\"0.5\" t=\"0.2\" l=\"0.3\" o=\"Unknown\"/></m></CombatStatistics>");
+			var sanitized = CombatStatsStore.Load(tempPath);
+			Equal(1, sanitized.StoredMatchCount, "empty or invalid matches are discarded on load");
+			var sanitizedSummary = sanitized.Summarize(100, thresholds, strict: true, onlyWinLossFlips: false);
+			Equal(1, sanitizedSummary.CombatCount, "only valid combats survive load sanitization");
+		}
+		finally { if(File.Exists(tempPath)) File.Delete(tempPath); }
+
+		var capped = new CombatStatsStore();
+		for(var i = 1; i <= CombatStatsStore.MaxStoredMatches + 5; i++)
+			capped.RecordOrUpdateMatch(i, match2.SnapshotRows());
+		Equal(CombatStatsStore.MaxStoredMatches, capped.StoredMatchCount, "stored matches trim FIFO at the configured limit");
+
+		var defaults = new PluginSettings();
+		True(defaults.RecordStatistics, "anonymous statistics recording is enabled by default");
+		False(defaults.ShowStatsOverlay, "compact stats overlay is hidden by default");
+		Equal(100, defaults.StatsRangeMatches, "default statistics window is 100 matches");
+		Equal(100, PluginSettings.NormalizeStatsRange(77), "unsupported stats ranges normalize to 100");
+		Equal(0, PluginSettings.NormalizeStatsRange(0), "All range (0) is preserved");
+	}
+
 	private static void OverlayPositionRemainsStableWhenWidthChanges()
 	{
 		Near(25, OverlayPositionPolicy.HorizontalOffsetFromLeft(OverlaySide.Left, 1920, 300, 25), "left placement stores the left coordinate");
@@ -424,7 +502,7 @@ internal static class Program
 
 	private static void VersionAndMovementDefaultsAreStable()
 	{
-		Equal("1.4.6", PluginVersion.Display, "short displayed version"); Equal("1.4.6", PluginVersion.LocalRelease, "stable release label"); Equal("1.4.6", PluginVersion.Hdt.ToString(), "HDT version has no trailing zeroes");
+		Equal("1.5", PluginVersion.Display, "short displayed version"); Equal("1.5", PluginVersion.LocalRelease, "stable release label"); Equal("1.5", PluginVersion.Hdt.ToString(), "HDT version has no trailing zeroes");
 		Equal(PluginVersion.LocalRelease, typeof(PluginVersion).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion, "assembly informational version matches local release label");
 		var settings = new PluginSettings(); True(settings.LockOverlayPosition, "overlay movement is locked by default"); True(settings.ShowAnomalyStatus, "anomaly status is shown by default");
 		False(settings.ShowDamageColumn, "combat damage column is hidden by default"); True(settings.ShowHeroColumn, "hero column is shown by default");
@@ -482,6 +560,13 @@ internal static class Program
 				Equal(OverlayBackgroundMode.Full, applied!.BackgroundMode, "visual reset restores default background mode");
 				Near(1, applied.BackgroundOpacity, "visual reset restores default background opacity");
 				True(applied.Enabled && applied.LockOverlayPosition, "synced menu options are preserved on apply");
+				int? chosenRange = null;
+				var statsSummary = new CombatStatsStore().Summarize(100, applied.GetThresholds(), applied.StrictAnomalies, false);
+				var statsWindow = new StatsWindow(statsSummary, applied, (r, _, __) => chosenRange = r, () => { });
+				Equal(WindowStartupLocation.CenterScreen, statsWindow.WindowStartupLocation, "statistics window uses the screen when the owner handle is unavailable");
+				FindButton(statsWindow, "50")!.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+				Equal<int?>(50, chosenRange, "clicking range button updates statistics range");
+				statsWindow.Close();
 				settingsWindow.Close(); owner.Close(); application.Shutdown();
 			}
 			catch(Exception ex) { failure = ex; }

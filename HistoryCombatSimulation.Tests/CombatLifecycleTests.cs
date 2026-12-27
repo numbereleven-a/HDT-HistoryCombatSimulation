@@ -143,6 +143,25 @@ internal static class CombatLifecycleTests
 		typeof(HistoryOverlay).GetMethod("FinishDrag", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(overlay, new object[] { false });
 		Check(saved != null && Math.Abs(saved.HorizontalOffset - (1280 - 400 - layer.Width)) < .1 && saved.VerticalOffset == 200,
 			"refresh during drag saves the displayed position");
+
+		var statsOverlay = new StatsOverlay();
+		var statsLayer = (FrameworkElement)Field(typeof(StatsOverlay), "_layer").GetValue(statsOverlay)!;
+		var statsCollapse = (Button)Field(typeof(StatsOverlay), "_collapse").GetValue(statsOverlay)!;
+		canvas.Children.Add(statsLayer);
+		Field(typeof(StatsOverlay), "_canvas").SetValue(statsOverlay, canvas);
+		Field(typeof(StatsOverlay), "_attached").SetValue(statsOverlay, true);
+		var statsSummary = new CombatStatsStore().Summarize(100, settings.GetThresholds(), settings.StrictAnomalies, false);
+		var statsSettings = new PluginSettings { ShowStatsOverlay = false };
+		statsOverlay.Update(statsSummary, statsSettings, true);
+		Check(statsLayer.Visibility == Visibility.Collapsed, "compact stats overlay stays hidden when disabled");
+		statsSettings.ShowStatsOverlay = true;
+		statsOverlay.Update(statsSummary, statsSettings.Snapshot(), true);
+		canvas.Measure(new Size(1280, 1080)); canvas.Arrange(new Rect(0, 0, 1280, 1080));
+		Check(statsLayer.Visibility == Visibility.Visible, "compact stats overlay becomes visible when enabled");
+		var statsBefore = statsCollapse.TranslatePoint(new Point(), canvas);
+		typeof(StatsOverlay).GetMethod("ToggleCollapsed", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(statsOverlay, null);
+		canvas.Measure(new Size(1280, 1080)); canvas.Arrange(new Rect(0, 0, 1280, 1080));
+		Check(Math.Abs(statsCollapse.TranslatePoint(new Point(), canvas).X - statsBefore.X) < .1, "collapsing compact stats overlay keeps its collapse button aligned");
 	}
 
 	public static void SimulationEventsCannotCrossBindings()
@@ -187,6 +206,12 @@ internal static class CombatLifecycleTests
 		Field(type, "_awaitingDefinitiveEvidence").SetValue(plugin, new OutcomeEvidence(10, -2, 30, 30));
 		type.GetMethod("HandleDefinitiveMatchResult", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(plugin, new object[] { CombatOutcome.Loss });
 		Check(tracker.Rows[0].Outcome == CombatOutcome.Loss && tracker.Rows[0].CombatDamage == -12, "definitive match loss resolves final unknown row even after OnGameEnd");
+		var statsStore = (CombatStatsStore)Field(type, "_stats").GetValue(plugin)!;
+		Check(statsStore.StoredMatchCount == 1, "completed match is recorded to statistics");
+		Field(type, "_statsClearedEpoch").SetValue(plugin, 11L);
+		statsStore.Clear();
+		var recorded = (bool)type.GetMethod("RecordCurrentMatchStats", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(plugin, null)!;
+		Check(!recorded && statsStore.StoredMatchCount == 0, "cleared match statistics are not resurrected for the same match epoch");
 		source.Dispose();
 	}
 

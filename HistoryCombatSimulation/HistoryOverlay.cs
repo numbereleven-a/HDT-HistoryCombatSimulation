@@ -24,7 +24,8 @@ namespace HistoryCombatSimulation
 		private readonly StackPanel _content = new StackPanel();
 		private readonly Border _header = new Border { CornerRadius = new CornerRadius(3) };
 		private readonly TextBlock _title = Text("COMBAT HISTORY", 13, FontWeights.Bold);
-		private readonly Button _collapse = new Button { Content = "−", Width = 21, Height = 18, Padding = new Thickness(0), Margin = new Thickness(5, 0, 0, 0), Cursor = Cursors.Hand, ToolTip = "Collapse" };
+		private readonly Button _statsButton = new Button { Content = "\u03A3", Width = 21, Height = 18, MinWidth = 0, MinHeight = 0, Padding = new Thickness(0), HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(5, 0, 0, 0), Cursor = Cursors.Hand, ToolTip = "Open Combat Statistics" };
+		private readonly Button _collapse = new Button { Content = "−", Width = 21, Height = 18, MinWidth = 0, MinHeight = 0, Padding = new Thickness(0), HorizontalContentAlignment = HorizontalAlignment.Center, VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(3, 0, 0, 0), Cursor = Cursors.Hand, ToolTip = "Collapse" };
 		private readonly TextBlock _summary = Text(string.Empty, 11, FontWeights.Normal);
 		private readonly Grid _columns = new Grid { Height = 18 };
 		private readonly TextBlock _older = Text(string.Empty, 10, FontWeights.Normal);
@@ -61,15 +62,23 @@ namespace HistoryCombatSimulation
 		private double _appliedVerticalOffset;
 		private double _appliedCanvasWidth = double.NaN;
 		public event EventHandler<OverlayPositionChangedEventArgs>? PositionChanged;
+		public event EventHandler? StatisticsRequested;
 
 		public HistoryOverlay()
 		{
 			_visual = new Border { Background = _background, CornerRadius = new CornerRadius(5), Padding = new Thickness(7), IsHitTestVisible = true };
 			_header.ToolTip = "Anomaly markers appear when the most likely result did not happen: ! above 50%, !! at least 80%, !!! at least 95% expected probability by default.";
-			var headerContent = new DockPanel(); DockPanel.SetDock(_collapse, Dock.Right); headerContent.Children.Add(_collapse); headerContent.Children.Add(_title); _header.Background = _headerBackground; _header.Child = headerContent; _content.Children.Add(_header); _content.Children.Add(_summary); _content.Children.Add(_columns); _content.Children.Add(_older); _content.Children.Add(_rows);
+			var headerContent = new DockPanel();
+			DockPanel.SetDock(_collapse, Dock.Right);
+			DockPanel.SetDock(_statsButton, Dock.Right);
+			headerContent.Children.Add(_collapse);
+			headerContent.Children.Add(_statsButton);
+			headerContent.Children.Add(_title);
+			_header.Background = _headerBackground; _header.Child = headerContent; _content.Children.Add(_header); _content.Children.Add(_summary); _content.Children.Add(_columns); _content.Children.Add(_older); _content.Children.Add(_rows);
 			_visual.Child = _content; _layer.Children.Add(_visual); _layer.Children.Add(_scroll);
 			_scroll.ValueChanged += (_, __) => { if(!_changingScroll && _lastSettings != null) RenderViewport(_lastRows, _lastSettings); };
 			_visual.MouseLeftButtonDown += BeginDrag; _visual.MouseMove += Drag; _visual.MouseLeftButtonUp += EndDrag; _visual.LostMouseCapture += (_, __) => FinishDrag(releaseCapture: false);
+			_statsButton.Click += (_, __) => StatisticsRequested?.Invoke(this, EventArgs.Empty);
 			_collapse.Click += (_, __) => ToggleCollapsed();
 		}
 
@@ -84,6 +93,7 @@ namespace HistoryCombatSimulation
 			if(!canvas.Children.Contains(_layer))
 				canvas.Children.Add(_layer);
 			OverlayExtensions.SetIsOverlayHitTestVisible(_scroll, true);
+			OverlayExtensions.SetIsOverlayHitTestVisible(_statsButton, true);
 			OverlayExtensions.SetIsOverlayHitTestVisible(_collapse, true);
 			OverlayExtensions.SetIsOverlayHoverVisible(_visual, true);
 			_canvas = canvas;
@@ -99,6 +109,7 @@ namespace HistoryCombatSimulation
 			_dragMoved = false;
 			if(_visual.IsMouseCaptured) _visual.ReleaseMouseCapture();
 			OverlayExtensions.SetIsOverlayHitTestVisible(_scroll, false);
+			OverlayExtensions.SetIsOverlayHitTestVisible(_statsButton, false);
 			OverlayExtensions.SetIsOverlayHitTestVisible(_collapse, false);
 			OverlayExtensions.SetIsOverlayHitTestVisible(_visual, false);
 			OverlayExtensions.SetIsOverlayHoverVisible(_visual, false);
@@ -221,10 +232,14 @@ namespace HistoryCombatSimulation
 			_visual.Padding = compact ? new Thickness(metrics.Padding, 1, metrics.Padding, metrics.Padding) : new Thickness(metrics.Padding);
 			_title.FontSize = metrics.TitleFontSize;
 			_title.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+			_statsButton.Width = metrics.CollapseWidth;
+			_statsButton.Height = metrics.CollapseHeight;
+			_statsButton.FontSize = compact ? 8 : 11;
+			_statsButton.Margin = new Thickness(compact ? 0 : 5, 0, 0, 0);
 			_collapse.Width = metrics.CollapseWidth;
 			_collapse.Height = metrics.CollapseHeight;
 			_collapse.FontSize = compact ? 8 : 12;
-			_collapse.Margin = new Thickness(compact ? 0 : 5, 0, 0, 0);
+			_collapse.Margin = new Thickness(compact ? 2 : 3, 0, 0, 0);
 			_header.Height = compact ? metrics.CollapseHeight : double.NaN;
 			_columns.Height = metrics.HeaderHeight;
 			_older.FontSize = layout == HistoryLayout.Compact ? 9 : 10;
@@ -270,6 +285,8 @@ namespace HistoryCombatSimulation
 			_older.Text = start > 0 && newer > 0 ? "+" + start + " older  •  +" + newer + " newer" : start > 0 ? "+" + start + " older" : newer > 0 ? "+" + newer + " newer" : string.Empty;
 			ApplyCollapsedVisibility(settings);
 			// Child visibility and column changes can still be queued when we measure the border.
+			(_header.Child as UIElement)?.InvalidateMeasure();
+			_header.InvalidateMeasure();
 			_content.InvalidateMeasure();
 			_visual.InvalidateMeasure();
 			_visual.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
@@ -311,7 +328,7 @@ namespace HistoryCombatSimulation
 		private void BeginDrag(object sender, MouseButtonEventArgs e)
 		{
 			var canvas = _canvas;
-			if(canvas == null || _lastSettings == null || _lastSettings.LockOverlayPosition || _collapse.IsMouseOver)
+			if(canvas == null || _lastSettings == null || _lastSettings.LockOverlayPosition || _collapse.IsMouseOver || _statsButton.IsMouseOver)
 				return;
 			var dragLeft = Canvas.GetLeft(_layer);
 			var dragTop = Canvas.GetTop(_layer);
@@ -386,6 +403,9 @@ namespace HistoryCombatSimulation
 
 		private void ApplyCollapsedVisibility(PluginSettings settings)
 		{
+			var compactCollapsed = _collapsed && settings.Layout == HistoryLayout.Compact;
+			_statsButton.Visibility = compactCollapsed ? Visibility.Collapsed : Visibility.Visible;
+			_collapse.Margin = new Thickness(compactCollapsed ? 0 : settings.Layout == HistoryLayout.Compact ? 2 : 3, 0, 0, 0);
 			_rows.Visibility = _collapsed ? Visibility.Collapsed : Visibility.Visible; _columns.Visibility = _collapsed ? Visibility.Collapsed : Visibility.Visible;
 			_summary.Visibility = !_collapsed && settings.ShowMatchSummary && settings.Layout == HistoryLayout.Normal ? Visibility.Visible : Visibility.Collapsed;
 			if(_collapsed) _older.Visibility = Visibility.Collapsed;

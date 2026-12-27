@@ -36,6 +36,12 @@ namespace HistoryCombatSimulation
 		public bool ShowHeroColumn { get; set; } = true;
 		public bool ShowOverlayPreview { get; set; }
 		public bool StrictAnomalies { get; set; } = true;
+		public bool RecordStatistics { get; set; } = true;
+		public bool ShowStatsOverlay { get; set; }
+		public int StatsRangeMatches { get; set; } = 100;
+		public bool StatsOnlyWinLoss { get; set; }
+		public double StatsHorizontalOffset { get; set; } = 14;
+		public double StatsVerticalOffset { get; set; } = 46;
 
 		public void Normalize()
 		{
@@ -43,10 +49,13 @@ namespace HistoryCombatSimulation
 			{
 				HorizontalOffset = NormalizeValue(HorizontalOffset, MinimumPositionOffset, MaximumPositionOffset, 14);
 				VerticalOffset = NormalizeValue(VerticalOffset, MinimumPositionOffset, MaximumPositionOffset, 155);
+				StatsHorizontalOffset = NormalizeValue(StatsHorizontalOffset, MinimumPositionOffset, MaximumPositionOffset, 14);
+				StatsVerticalOffset = NormalizeValue(StatsVerticalOffset, MinimumPositionOffset, MaximumPositionOffset, 46);
 				Scale = NormalizeValue(Scale, .5, 2, 1);
 				Opacity = NormalizeValue(Opacity, .2, 1, 1);
 				BackgroundOpacity = NormalizeValue(BackgroundOpacity, 0, 1, 1);
 				VisibleRows = Math.Max(6, Math.Min(20, VisibleRows));
+				StatsRangeMatches = NormalizeStatsRange(StatsRangeMatches);
 				UnusualExpectedPercent = NormalizeValue(UnusualExpectedPercent, 51, 99, 51);
 				VeryUnusualExpectedPercent = NormalizeValue(VeryUnusualExpectedPercent, UnusualExpectedPercent, 99, Math.Max(80, UnusualExpectedPercent));
 				ExtremeExpectedPercent = NormalizeValue(ExtremeExpectedPercent, VeryUnusualExpectedPercent, 100, Math.Max(95, VeryUnusualExpectedPercent));
@@ -58,6 +67,11 @@ namespace HistoryCombatSimulation
 		public void SetPosition(double horizontalOffset, double verticalOffset)
 		{
 			lock(_sync) { HorizontalOffset = horizontalOffset; VerticalOffset = verticalOffset; }
+		}
+
+		public void SetStatsPosition(double horizontalOffset, double verticalOffset)
+		{
+			lock(_sync) { StatsHorizontalOffset = horizontalOffset; StatsVerticalOffset = verticalOffset; }
 		}
 
 		public PluginSettings Snapshot()
@@ -72,7 +86,9 @@ namespace HistoryCombatSimulation
 					ExtremeExpectedPercent = ExtremeExpectedPercent, ShowMatchSummary = ShowMatchSummary,
 					LockOverlayPosition = LockOverlayPosition, HideWhenHearthstoneNotForeground = HideWhenHearthstoneNotForeground,
 					ShowAnomalyStatus = ShowAnomalyStatus, ShowDamageColumn = ShowDamageColumn, ShowHeroColumn = ShowHeroColumn,
-					ShowOverlayPreview = ShowOverlayPreview, StrictAnomalies = StrictAnomalies
+					ShowOverlayPreview = ShowOverlayPreview, StrictAnomalies = StrictAnomalies,
+					RecordStatistics = RecordStatistics, ShowStatsOverlay = ShowStatsOverlay, StatsRangeMatches = StatsRangeMatches,
+					StatsOnlyWinLoss = StatsOnlyWinLoss, StatsHorizontalOffset = StatsHorizontalOffset, StatsVerticalOffset = StatsVerticalOffset
 				};
 			}
 		}
@@ -85,6 +101,7 @@ namespace HistoryCombatSimulation
 				Enabled = source.Enabled; Layout = source.Layout; Side = source.Side; HorizontalOffset = source.HorizontalOffset; VerticalOffset = source.VerticalOffset;
 				Scale = source.Scale; Opacity = source.Opacity; BackgroundOpacity = source.BackgroundOpacity; BackgroundMode = source.BackgroundMode; VisibleRows = source.VisibleRows; UnusualExpectedPercent = source.UnusualExpectedPercent;
 				VeryUnusualExpectedPercent = source.VeryUnusualExpectedPercent; ExtremeExpectedPercent = source.ExtremeExpectedPercent; ShowMatchSummary = source.ShowMatchSummary; LockOverlayPosition = source.LockOverlayPosition; HideWhenHearthstoneNotForeground = source.HideWhenHearthstoneNotForeground; ShowAnomalyStatus = source.ShowAnomalyStatus; ShowDamageColumn = source.ShowDamageColumn; ShowHeroColumn = source.ShowHeroColumn; ShowOverlayPreview = source.ShowOverlayPreview; StrictAnomalies = source.StrictAnomalies;
+				RecordStatistics = source.RecordStatistics; ShowStatsOverlay = source.ShowStatsOverlay; StatsRangeMatches = source.StatsRangeMatches; StatsOnlyWinLoss = source.StatsOnlyWinLoss; StatsHorizontalOffset = source.StatsHorizontalOffset; StatsVerticalOffset = source.StatsVerticalOffset;
 			}
 		}
 
@@ -133,5 +150,6 @@ namespace HistoryCombatSimulation
 
 		private static string GetPath() => Path.Combine(Config.Instance.ConfigDir, "HistoryCombatSimulation", "settings.xml");
 		private static double NormalizeValue(double value, double min, double max, double fallback) => double.IsNaN(value) || double.IsInfinity(value) ? fallback : Math.Max(min, Math.Min(max, value));
+		public static int NormalizeStatsRange(int value) => value == 25 || value == 50 || value == 100 || value == 0 ? value : 100;
 	}
 }

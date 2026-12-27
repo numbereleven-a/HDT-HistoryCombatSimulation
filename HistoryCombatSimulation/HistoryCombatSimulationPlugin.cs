@@ -16,6 +16,7 @@ namespace HistoryCombatSimulation
 		private readonly BattlegroundsGameAdapter _game = new BattlegroundsGameAdapter();
 		private readonly BobsBuddyResultsSource _bobsBuddy = new BobsBuddyResultsSource();
 		private readonly HistoryOverlay _overlay = new HistoryOverlay();
+		private readonly StatsOverlay _statsOverlay = new StatsOverlay();
 		private readonly Stopwatch _attachRetry = Stopwatch.StartNew();
 		private readonly Stopwatch _uptime = Stopwatch.StartNew();
 		private readonly Stopwatch _missingSimulationPoll = new Stopwatch();
@@ -27,7 +28,9 @@ namespace HistoryCombatSimulation
 		private readonly SoloMatchReentryGate _soloMatchReentryGate = new SoloMatchReentryGate();
 		private readonly ReconnectGameStartGate _gameStartGate = new ReconnectGameStartGate();
 		private PluginSettings _settings = new PluginSettings();
+		private CombatStatsStore _stats = new CombatStatsStore();
 		private SettingsWindow? _settingsWindow;
+		private StatsWindow? _statsWindow;
 		private MenuItem? _menu;
 		private MenuItem? _enabledMenuItem;
 		private MenuItem? _lockMenuItem;
@@ -36,6 +39,7 @@ namespace HistoryCombatSimulation
 		private bool? _wasCombat;
 		private bool _insideSoloMatch;
 		private long _matchEpoch;
+		private long? _statsClearedEpoch;
 		private CombatSnapshot? _activeSnapshot;
 		private bool _activeSnapshotHasReliableStart;
 		private bool _observedCombatStart;
@@ -80,10 +84,14 @@ namespace HistoryCombatSimulation
 					_loadGeneration++;
 					ResetSessionState();
 					_settings = PluginSettings.Load();
+					_stats = CombatStatsStore.Load();
 					_tracker.SetThresholds(_settings.GetThresholds(), _settings.StrictAnomalies);
 					_tracker.Changed += OnHistoryChanged;
 					_bobsBuddy.ResultAvailable += OnSimulationResult;
 					_overlay.PositionChanged += OnOverlayPositionChanged;
+					_overlay.StatisticsRequested += OnStatisticsRequested;
+					_statsOverlay.PositionChanged += OnStatsOverlayPositionChanged;
+					_statsOverlay.StatisticsRequested += OnStatisticsRequested;
 					_trackingEnabled = _settings.Enabled;
 					var enabled = _settings.Enabled;
 					var lockPosition = _settings.LockOverlayPosition;
@@ -93,7 +101,10 @@ namespace HistoryCombatSimulation
 					{
 						if(_enabledMenuItem != null) _enabledMenuItem.IsChecked = enabled;
 						if(_lockMenuItem != null) _lockMenuItem.IsChecked = lockPosition;
-						_settingsWindow?.Close(); _settingsWindow = null; _overlay.Detach(); TryAttachUiComponents();
+						_settingsWindow?.Close(); _settingsWindow = null;
+						_statsWindow?.Close(); _statsWindow = null;
+						_overlay.Detach(); _statsOverlay.Detach();
+						TryAttachUiComponents();
 					}, sessionOnly: true);
 				}
 				catch(Exception ex)
@@ -103,6 +114,9 @@ namespace HistoryCombatSimulation
 					_tracker.Changed -= OnHistoryChanged;
 					_bobsBuddy.ResultAvailable -= OnSimulationResult;
 					_overlay.PositionChanged -= OnOverlayPositionChanged;
+					_overlay.StatisticsRequested -= OnStatisticsRequested;
+					_statsOverlay.PositionChanged -= OnStatsOverlayPositionChanged;
+					_statsOverlay.StatisticsRequested -= OnStatisticsRequested;
 					PluginLog.Error("load failed", ex);
 				}
 			}
@@ -120,9 +134,17 @@ namespace HistoryCombatSimulation
 					_tracker.Changed -= OnHistoryChanged;
 					_bobsBuddy.ResultAvailable -= OnSimulationResult;
 					_overlay.PositionChanged -= OnOverlayPositionChanged;
+					_overlay.StatisticsRequested -= OnStatisticsRequested;
+					_statsOverlay.PositionChanged -= OnStatsOverlayPositionChanged;
+					_statsOverlay.StatisticsRequested -= OnStatisticsRequested;
 					_bobsBuddy.Dispose();
 					ResetSessionState();
-					InvokeUi(() => { _settingsWindow?.Close(); _settingsWindow = null; _overlay.Detach(); }, allowUnloaded: true, sessionOnly: true);
+					InvokeUi(() =>
+					{
+						_settingsWindow?.Close(); _settingsWindow = null;
+						_statsWindow?.Close(); _statsWindow = null;
+						_overlay.Detach(); _statsOverlay.Detach();
+					}, allowUnloaded: true, sessionOnly: true);
 					_settings?.Save();
 				}
 				catch(Exception ex)
@@ -137,6 +159,7 @@ namespace HistoryCombatSimulation
 		private void ResetSessionState()
 		{
 			_matchEpoch++;
+			_statsClearedEpoch = null;
 			_insideSoloMatch = false; _wasCombat = null; _activeSnapshot = null;
 			_activeSnapshotHasReliableStart = false; _observedCombatStart = false; _earlyHits.Clear();
 			_friendlyDamageAmount = 0; _opponentDamageAmount = 0; _reconnectRecoveryActive = false;
@@ -235,12 +258,13 @@ namespace HistoryCombatSimulation
 					PluginLog.Error("update failed", ex);
 				}
 				_lastFocusAllowsOverlay = null; _lastModeAllowsOverlay = null; _lastCanvasWidth = double.NaN; _lastCanvasHeight = double.NaN;
-				InvokeUi(_overlay.Hide);
+				InvokeUi(() => { _overlay.Hide(); _statsOverlay.Hide(); });
 			}
 		}
 
 		private void StartMatch(bool solo)
 		{
+			if(_insideSoloMatch) RecordCurrentMatchStats();
 			_matchEpoch++; _insideSoloMatch = solo; _wasCombat = null; _activeSnapshot = null;
 			_activeSnapshotHasReliableStart = false; _observedCombatStart = false; _earlyHits.Clear();
 			_friendlyDamageAmount = 0; _opponentDamageAmount = 0;
@@ -402,7 +426,10 @@ namespace HistoryCombatSimulation
 			if(_activeSnapshot != null) FinalizeActiveCombat();
 			_insideSoloMatch = false; _wasCombat = null; _observedCombatStart = false; _earlyHits.Clear(); _reconnectRecoveryActive = false; _combatTurnAdvanceGate.Reset(); _missingSimulationPoll.Reset(); _unknownOutcomePoll.Reset();
 			if(!_awaitingDefinitiveResultTurn.HasValue) ClearUnknownOutcomeRecovery();
-			if(!_tracker.EndMatch() && _tracker.SnapshotRows().Count == 0) RefreshOverlay();
+			var recorded = RecordCurrentMatchStats();
+			var ended = _tracker.EndMatch();
+			if(!ended && _tracker.SnapshotRows().Count == 0) RefreshOverlay();
+			else if(!ended && recorded) RefreshStatsUiIfActive();
 		}
 
 		internal void HandleDefinitiveMatchResult(CombatOutcome outcome)
@@ -427,6 +454,7 @@ namespace HistoryCombatSimulation
 			{
 				TryApplyAwaitingDefinitiveResult(outcome);
 				ClearAwaitingDefinitiveResult(); ClearUnknownOutcomeRecovery();
+				if(RecordCurrentMatchStats()) RefreshStatsUiIfActive();
 			}
 		}
 
@@ -486,6 +514,7 @@ namespace HistoryCombatSimulation
 				if(_gameStartGate.IsPending) { _bobsBuddy.ClearPublished(e); return; }
 				_tracker.UpdateSimulation(e.Turn, e.Probabilities);
 				if(_lateSimulationTurn == e.Turn) StopLateSimulationRecovery();
+				if(_tracker.RetainingCompletedMatch && RecordCurrentMatchStats()) RefreshStatsUiIfActive();
 			}
 		}
 		private void OnHistoryChanged(object? sender, EventArgs e) { lock(_stateSync) RefreshOverlay(); }
@@ -498,6 +527,29 @@ namespace HistoryCombatSimulation
 				_settings.Save();
 			}
 		}
+		private void OnStatsOverlayPositionChanged(object? sender, OverlayPositionChangedEventArgs e)
+		{
+			lock(_stateSync)
+			{
+				_settings.SetStatsPosition(e.HorizontalOffset, e.VerticalOffset);
+				_settings.Save();
+			}
+		}
+		private void OnStatisticsRequested(object? sender, EventArgs e) => ShowStatistics();
+		private bool RecordCurrentMatchStats()
+		{
+			if(_settings == null || !_settings.RecordStatistics || _statsClearedEpoch == _matchEpoch) return false;
+			if(!_stats.RecordOrUpdateMatch(_matchEpoch, _tracker.SnapshotRows())) return false;
+			_stats.Save();
+			return true;
+		}
+		private CombatStatsSummary BuildStatsSummary(PluginSettings settings) =>
+			_stats.Summarize(settings.StatsRangeMatches, settings.GetThresholds(), settings.StrictAnomalies, settings.StatsOnlyWinLoss);
+		private void RefreshStatsUiIfActive()
+		{
+			if(_settings == null || !_settings.ShowStatsOverlay && _statsWindow == null) return;
+			RefreshOverlay();
+		}
 		private void RefreshOverlay()
 		{
 			var settings = _settings.Snapshot();
@@ -505,8 +557,19 @@ namespace HistoryCombatSimulation
 			var modeAllowsOverlay = _insideSoloMatch || !_game.IsUnsupportedActiveMatch;
 			var hasContentOrPreview = (_insideSoloMatch || _tracker.RetainingCompletedMatch) && modeAllowsOverlay || settings.ShowOverlayPreview;
 			var focusAllowsOverlay = !settings.HideWhenHearthstoneNotForeground || User32.IsHearthstoneInForeground();
+			var statsShouldShow = (modeAllowsOverlay || settings.ShowOverlayPreview) && focusAllowsOverlay;
+			var statsSummary = settings.ShowStatsOverlay || _statsWindow != null ? BuildStatsSummary(settings) : null;
 			_lastFocusAllowsOverlay = focusAllowsOverlay; _lastModeAllowsOverlay = modeAllowsOverlay;
-			InvokeUi(() => _overlay.Update(rows, settings, hasContentOrPreview && focusAllowsOverlay));
+			InvokeUi(() =>
+			{
+				_overlay.Update(rows, settings, hasContentOrPreview && focusAllowsOverlay);
+				if(statsSummary != null)
+				{
+					_statsOverlay.Update(statsSummary, settings, statsShouldShow);
+					_statsWindow?.Refresh(statsSummary, settings);
+				}
+				else _statsOverlay.Hide();
+			});
 		}
 
 		private void PumpOverlay()
@@ -528,8 +591,9 @@ namespace HistoryCombatSimulation
 				// plugin. Never reattach either component to a stale plugin instance.
 				if(!_loaded) return;
 				var overlayAttached = _overlay.Attach();
+				var statsOverlayAttached = _statsOverlay.Attach();
 				_bobsBuddy.TryAttach();
-				if(overlayAttached) RefreshOverlay();
+				if(overlayAttached || statsOverlayAttached) RefreshOverlay();
 			}
 		}
 
@@ -545,6 +609,7 @@ namespace HistoryCombatSimulation
 				}
 				catch(Exception ex) { PluginLog.Error("menu action failed", ex); }
 			};
+			var statistics = new MenuItem { Header = "Statistics" }; statistics.Click += (_, __) => ShowStatistics();
 			var settings = new MenuItem { Header = "Settings" }; settings.Click += (_, __) => ShowSettings();
 			_lockMenuItem = new MenuItem { Header = "Lock overlay position", IsCheckable = true, IsChecked = _settings.LockOverlayPosition };
 			_lockMenuItem.Click += (_, __) =>
@@ -555,7 +620,49 @@ namespace HistoryCombatSimulation
 				}
 				catch(Exception ex) { PluginLog.Error("menu action failed", ex); }
 			};
-			root.Items.Add(_enabledMenuItem); root.Items.Add(_lockMenuItem); root.Items.Add(settings); return root;
+			root.Items.Add(_enabledMenuItem); root.Items.Add(_lockMenuItem); root.Items.Add(statistics); root.Items.Add(settings); return root;
+		}
+
+		private void ShowStatistics() => InvokeUi(() =>
+		{
+			lock(_stateSync)
+			{
+				var settings = _settings.Snapshot();
+				var summary = BuildStatsSummary(settings);
+				if(_statsWindow != null) { _statsWindow.Refresh(summary, settings); _statsWindow.Activate(); return; }
+				_statsWindow = new StatsWindow(summary, settings, OnStatsOptionsChanged, OnStatsResetRequested);
+				_statsWindow.Closed += (_, __) => { lock(_stateSync) _statsWindow = null; };
+				_statsWindow.Show();
+			}
+		}, sessionOnly: true);
+
+		private void OnStatsOptionsChanged(int rangeMatches, bool onlyWinLoss, bool showStatsOverlay)
+		{
+			lock(_stateSync)
+			{
+				if(!_loaded) return;
+				var candidate = _settings.Snapshot();
+				candidate.StatsRangeMatches = rangeMatches;
+				candidate.StatsOnlyWinLoss = onlyWinLoss;
+				candidate.ShowStatsOverlay = showStatsOverlay;
+				candidate.Normalize();
+				_settings.CopyFrom(candidate);
+				_settings.Save();
+				_settingsWindow?.SyncStatsOptions();
+				RefreshOverlay();
+			}
+		}
+
+		private void OnStatsResetRequested()
+		{
+			lock(_stateSync)
+			{
+				if(!_loaded) return;
+				_statsClearedEpoch = _matchEpoch;
+				_stats.Clear();
+				_stats.Save();
+				RefreshOverlay();
+			}
 		}
 
 		private void ShowSettings() => InvokeUi(() =>
@@ -563,7 +670,7 @@ namespace HistoryCombatSimulation
 			lock(_stateSync)
 			{
 				if(_settingsWindow != null) { _settingsWindow.Activate(); return; }
-				_settingsWindow = new SettingsWindow(_settings, ApplySettings, Version);
+				_settingsWindow = new SettingsWindow(_settings, ApplySettings, Version, ShowStatistics);
 				_settingsWindow.Closed += (_, __) => { lock(_stateSync) _settingsWindow = null; };
 				_settingsWindow.Show();
 			}

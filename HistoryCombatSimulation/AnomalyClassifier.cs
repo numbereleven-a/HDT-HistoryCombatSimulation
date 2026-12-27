@@ -21,11 +21,8 @@ namespace HistoryCombatSimulation
 		{
 			if(probabilities == null || outcome == CombatOutcome.Unknown)
 				return AnomalySeverity.None;
-			var expectedProbability = Math.Max(probabilities.Win, Math.Max(probabilities.Tie, probabilities.Loss));
-			var maximumCount = (Same(probabilities.Win, expectedProbability) ? 1 : 0) + (Same(probabilities.Tie, expectedProbability) ? 1 : 0) + (Same(probabilities.Loss, expectedProbability) ? 1 : 0);
-			if(maximumCount != 1 || !strict && expectedProbability <= .5)
+			if(!TryGetExpectedOutcome(probabilities, out var expectedOutcome, out var expectedProbability) || !strict && expectedProbability <= .5)
 				return AnomalySeverity.None;
-			var expectedOutcome = expectedProbability == probabilities.Win ? CombatOutcome.Win : expectedProbability == probabilities.Tie ? CombatOutcome.Tie : CombatOutcome.Loss;
 			if(outcome == expectedOutcome)
 				return AnomalySeverity.None;
 			if(strict)
@@ -38,6 +35,19 @@ namespace HistoryCombatSimulation
 			if(expectedProbability >= thresholds.VeryUnusualExpected) return AnomalySeverity.VeryUnusual;
 			if(expectedProbability >= thresholds.UnusualExpected) return AnomalySeverity.Unusual;
 			return AnomalySeverity.None;
+		}
+
+		internal static bool TryGetExpectedOutcome(SimulationProbabilities probabilities, out CombatOutcome expectedOutcome, out double expectedProbability)
+		{
+			expectedProbability = Math.Max(probabilities.Win, Math.Max(probabilities.Tie, probabilities.Loss));
+			var maximumCount = (Same(probabilities.Win, expectedProbability) ? 1 : 0) + (Same(probabilities.Tie, expectedProbability) ? 1 : 0) + (Same(probabilities.Loss, expectedProbability) ? 1 : 0);
+			if(maximumCount != 1)
+			{
+				expectedOutcome = CombatOutcome.Unknown;
+				return false;
+			}
+			expectedOutcome = expectedProbability == probabilities.Win ? CombatOutcome.Win : expectedProbability == probabilities.Tie ? CombatOutcome.Tie : CombatOutcome.Loss;
+			return true;
 		}
 
 		private static bool Same(double left, double right) => Math.Abs(left - right) < .000000001;

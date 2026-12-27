@@ -23,8 +23,9 @@ The plugin supports the Windows version of HDT.
 * Optional combat damage column
 * Normal and compact layouts
 * Configurable anomaly markers for results that differ from the most likely simulated outcome
+* Multi-match anomaly and actual-vs-expected statistics window (`25 / 50 / 100 / All` matches) with an optional compact summary overlay
 * Configurable number of visible rows
-* Keeps combat history in memory only
+* Keeps combat history rows in memory only (optional anonymous probability/outcome statistics are stored locally for up to 500 matches)
 
 ## How to use
 
@@ -49,6 +50,20 @@ No marker is shown when two or more results share the highest chance.
 Normal mode uses configurable percentage thresholds and only marks an anomaly when one result has more than a 50% chance.
 
 These markers show how unusual a result was according to the simulation. They do not suggest that the game is manipulated, broken, or unfair.
+
+## Combat statistics
+
+Click **`Σ`** in the overlay header or open `PLUGINS -> History Combat Simulation -> Statistics` to view long-term anomaly and **Actual vs Expected** statistics across the last **25**, **50**, **100**, or **All** recorded matches (up to 500 matches).
+
+* Compares **Lucky (+)** vs **Unlucky (−)** anomalies and net balance across `!`, `!!`, and `!!!` tiers
+* Optional **Only W ↔ L** filter to count pure win/loss flips without ties
+* Automatically recalculates when switching between strict mode and custom thresholds
+* Optional **compact anomaly summary overlay** that can be enabled from the Statistics window or Settings and positioned independently
+* Stores only anonymous numeric probability/outcome entries locally (no BattleTags, player IDs, or heroes), with a toggle and **Reset** button
+
+![Combat Statistics window](images/stats-window.png)
+
+![Compact anomaly summary overlay](images/stats-overlay.png)
 
 ## Missing simulation data
 
@@ -82,6 +97,7 @@ Available settings include:
 * Anomaly markers
 * Combat damage column
 * Hero portrait column
+* Anonymous match statistics recording and compact anomaly summary overlay
 * Overlay preview
 * Hide when Hearthstone is not in focus
 * Overlay position lock

@@ -38,8 +38,11 @@ namespace HistoryCombatSimulation
 		private readonly CheckBox _showHero = Check("Show hero column");
 		private readonly CheckBox _showPreview = Check("Show overlay preview");
 		private readonly CheckBox _strictAnomalies = Check("Strict anomaly mode");
+		private readonly CheckBox _recordStatistics = Check("Record anonymous match statistics");
+		private readonly CheckBox _showStatsOverlay = Check("Show compact anomaly summary overlay");
+		private bool _resetStatsPosition;
 
-		public SettingsWindow(PluginSettings settings, Action<PluginSettings> applied, Version installedVersion)
+		public SettingsWindow(PluginSettings settings, Action<PluginSettings> applied, Version installedVersion, Action? openStatistics = null)
 		{
 			_settings = settings; _applied = applied; _installedVersion = installedVersion; Title = "History Combat Simulation settings"; Width = 640; Height = 720; MinWidth = 580; MinHeight = 600; ResizeMode = ResizeMode.CanResize;
 			_showPreview.ToolTip = "Show example combat rows when no combat history is available.";
@@ -54,7 +57,18 @@ namespace HistoryCombatSimulation
 			generalPanel.Children.Add(new TextBlock { Text = "Table columns", Margin = new Thickness(4, 18, 4, 4), FontWeight = FontWeights.SemiBold });
 			generalPanel.Children.Add(new TextBlock { Text = "Compact order: Win / Tie / Loss", Margin = new Thickness(4, 2, 4, 4), Foreground = Brushes.DimGray });
 			generalPanel.Children.Add(_summary); generalPanel.Children.Add(_showDamage); generalPanel.Children.Add(_showHero);
-			generalPanel.Children.Add(new TextBlock { Text = "Normal mode uses the three percentage thresholds and requires one result above 50%. Strict mode ignores those sliders: if one result has the unique highest chance but another result happens, it shows !; fixed 80% and 95% expected chances still produce !! and !!!. Equal highest chances are not an anomaly.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.Gray, Margin = new Thickness(4, 18, 4, 2) });
+			generalPanel.Children.Add(new TextBlock { Text = "Statistics", Margin = new Thickness(4, 16, 4, 4), FontWeight = FontWeights.SemiBold });
+			generalPanel.Children.Add(_recordStatistics);
+			generalPanel.Children.Add(_showStatsOverlay);
+			if(openStatistics != null)
+			{
+				var openStatsRow = new DockPanel { Margin = new Thickness(4, 4, 4, 2) };
+				var openStatsButton = new Button { Content = "Open statistics", Width = 135, HorizontalAlignment = HorizontalAlignment.Left };
+				openStatsButton.Click += (_, __) => openStatistics();
+				openStatsRow.Children.Add(openStatsButton);
+				generalPanel.Children.Add(openStatsRow);
+			}
+			generalPanel.Children.Add(new TextBlock { Text = "Normal mode uses the three percentage thresholds and requires one result above 50%. Strict mode ignores those sliders: if one result has the unique highest chance but another result happens, it shows !; fixed 80% and 95% expected chances still produce !! and !!!. Equal highest chances are not an anomaly.", TextWrapping = TextWrapping.Wrap, Foreground = Brushes.Gray, Margin = new Thickness(4, 14, 4, 2) });
 
 			var visualPanel = new StackPanel { Margin = new Thickness(14) };
 			visualPanel.Children.Add(Label("Layout", _layout)); visualPanel.Children.Add(Label("Placement", _side));
@@ -191,7 +205,7 @@ namespace HistoryCombatSimulation
 
 		private void LoadValues(PluginSettings source)
 		{
-			_enabled.IsChecked = source.Enabled; _layout.SelectedItem = source.Layout; _side.SelectedItem = source.Side; _backgroundMode.SelectedItem = source.BackgroundMode; _summary.IsChecked = source.ShowMatchSummary; _showAnomalies.IsChecked = source.ShowAnomalyStatus; _showDamage.IsChecked = source.ShowDamageColumn; _showHero.IsChecked = source.ShowHeroColumn; _showPreview.IsChecked = source.ShowOverlayPreview; _strictAnomalies.IsChecked = source.StrictAnomalies; _lockPosition.IsChecked = source.LockOverlayPosition; _hideWhenUnfocused.IsChecked = source.HideWhenHearthstoneNotForeground;
+			_enabled.IsChecked = source.Enabled; _layout.SelectedItem = source.Layout; _side.SelectedItem = source.Side; _backgroundMode.SelectedItem = source.BackgroundMode; _summary.IsChecked = source.ShowMatchSummary; _showAnomalies.IsChecked = source.ShowAnomalyStatus; _showDamage.IsChecked = source.ShowDamageColumn; _showHero.IsChecked = source.ShowHeroColumn; _showPreview.IsChecked = source.ShowOverlayPreview; _strictAnomalies.IsChecked = source.StrictAnomalies; _lockPosition.IsChecked = source.LockOverlayPosition; _hideWhenUnfocused.IsChecked = source.HideWhenHearthstoneNotForeground; _recordStatistics.IsChecked = source.RecordStatistics; _showStatsOverlay.IsChecked = source.ShowStatsOverlay; _resetStatsPosition = false;
 			Set("x", source.HorizontalOffset); Set("y", source.VerticalOffset); Set("scale", source.Scale); Set("opacity", source.Opacity); Set("backgroundOpacity", source.BackgroundOpacity); Set("rows", source.VisibleRows);
 			Set("unusual", source.UnusualExpectedPercent); Set("very", source.VeryUnusualExpectedPercent); Set("extreme", source.ExtremeExpectedPercent);
 			UpdateAnomalySliderState(); UpdateBackgroundOpacityState();
@@ -199,7 +213,7 @@ namespace HistoryCombatSimulation
 
 		private void LoadVisualValues(PluginSettings source)
 		{
-			_layout.SelectedItem = source.Layout; _side.SelectedItem = source.Side; _backgroundMode.SelectedItem = source.BackgroundMode;
+			_layout.SelectedItem = source.Layout; _side.SelectedItem = source.Side; _backgroundMode.SelectedItem = source.BackgroundMode; _resetStatsPosition = true;
 			Set("x", source.HorizontalOffset); Set("y", source.VerticalOffset); Set("scale", source.Scale); Set("opacity", source.Opacity); Set("backgroundOpacity", source.BackgroundOpacity); Set("rows", source.VisibleRows);
 		}
 
@@ -208,7 +222,8 @@ namespace HistoryCombatSimulation
 			var candidate = _settings.Snapshot();
 			candidate.Enabled = _enabled.IsChecked == true; if(_layout.SelectedItem is HistoryLayout layout) candidate.Layout = layout; if(_side.SelectedItem is OverlaySide side) candidate.Side = side; if(_backgroundMode.SelectedItem is OverlayBackgroundMode backgroundMode) candidate.BackgroundMode = backgroundMode;
 			candidate.HorizontalOffset = Get("x"); candidate.VerticalOffset = Get("y"); candidate.Scale = Get("scale"); candidate.Opacity = Get("opacity"); candidate.BackgroundOpacity = Get("backgroundOpacity"); candidate.VisibleRows = (int)Math.Round(Get("rows"));
-			candidate.UnusualExpectedPercent = Get("unusual"); candidate.VeryUnusualExpectedPercent = Get("very"); candidate.ExtremeExpectedPercent = Get("extreme"); candidate.ShowMatchSummary = _summary.IsChecked == true; candidate.ShowAnomalyStatus = _showAnomalies.IsChecked == true; candidate.ShowDamageColumn = _showDamage.IsChecked == true; candidate.ShowHeroColumn = _showHero.IsChecked == true; candidate.ShowOverlayPreview = _showPreview.IsChecked == true; candidate.StrictAnomalies = _strictAnomalies.IsChecked == true; candidate.LockOverlayPosition = _lockPosition.IsChecked == true; candidate.HideWhenHearthstoneNotForeground = _hideWhenUnfocused.IsChecked == true;
+			if(_resetStatsPosition) { var defaults = new PluginSettings(); candidate.StatsHorizontalOffset = defaults.StatsHorizontalOffset; candidate.StatsVerticalOffset = defaults.StatsVerticalOffset; _resetStatsPosition = false; }
+			candidate.UnusualExpectedPercent = Get("unusual"); candidate.VeryUnusualExpectedPercent = Get("very"); candidate.ExtremeExpectedPercent = Get("extreme"); candidate.ShowMatchSummary = _summary.IsChecked == true; candidate.ShowAnomalyStatus = _showAnomalies.IsChecked == true; candidate.ShowDamageColumn = _showDamage.IsChecked == true; candidate.ShowHeroColumn = _showHero.IsChecked == true; candidate.ShowOverlayPreview = _showPreview.IsChecked == true; candidate.StrictAnomalies = _strictAnomalies.IsChecked == true; candidate.LockOverlayPosition = _lockPosition.IsChecked == true; candidate.HideWhenHearthstoneNotForeground = _hideWhenUnfocused.IsChecked == true; candidate.RecordStatistics = _recordStatistics.IsChecked == true; candidate.ShowStatsOverlay = _showStatsOverlay.IsChecked == true;
 			candidate.Normalize(); _applied(candidate); LoadValues(_settings.Snapshot());
 		}
 
@@ -220,6 +235,11 @@ namespace HistoryCombatSimulation
 		public void SyncMenuOptions()
 		{
 			var snapshot = _settings.Snapshot(); _enabled.IsChecked = snapshot.Enabled; _lockPosition.IsChecked = snapshot.LockOverlayPosition;
+		}
+
+		public void SyncStatsOptions()
+		{
+			var snapshot = _settings.Snapshot(); _showStatsOverlay.IsChecked = snapshot.ShowStatsOverlay;
 		}
 
 		private void AddSlider(Panel panel, string label, string key, double minimum, double maximum, double tick, string format)
