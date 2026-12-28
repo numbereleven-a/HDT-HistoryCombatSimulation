@@ -264,6 +264,12 @@ internal static class Program
 		gate.Notify(); Equal(GameStartDecision.Wait, gate.Resolve(true, false, 50000), "the decision window starts only after Solo metadata becomes available");
 		Equal(GameStartDecision.Wait, gate.Resolve(true, false, 59999), "a possible reconnect keeps the existing match during the decision window");
 		Equal(GameStartDecision.StartNewMatch, gate.Resolve(true, false, 60000), "a confirmed non-reconnect starts a new match");
+		gate.Notify();
+		Equal(GameStartDecision.Wait, gate.Resolve(false, false, 70000, hasActiveMatch: false), "without an active match, start still waits for Solo metadata");
+		Equal(GameStartDecision.StartNewMatch, gate.Resolve(true, false, 70100, hasActiveMatch: false), "after a completed match, a new Solo game starts immediately without the reconnect delay");
+		Equal(GameStartDecision.None, gate.Resolve(true, false, 70200, hasActiveMatch: false), "immediate new-match decision is consumed once");
+		gate.Notify();
+		Equal(GameStartDecision.ContinueExistingMatch, gate.Resolve(true, true, 80000, hasActiveMatch: false), "an already-flagged reconnect still reports continuation when no active match is tracked");
 	}
 
 	private static void TransientTurnAdvanceDoesNotCreateAPhantomCombat()
@@ -502,7 +508,7 @@ internal static class Program
 
 	private static void VersionAndMovementDefaultsAreStable()
 	{
-		Equal("1.5.1", PluginVersion.Display, "short displayed version"); Equal("1.5.1", PluginVersion.LocalRelease, "stable release label"); Equal("1.5.1", PluginVersion.Hdt.ToString(), "HDT version has no trailing zeroes");
+		Equal("1.5.2", PluginVersion.Display, "short displayed version"); Equal("1.5.2", PluginVersion.LocalRelease, "stable release label"); Equal("1.5.2", PluginVersion.Hdt.ToString(), "HDT version has no trailing zeroes");
 		Equal(PluginVersion.LocalRelease, typeof(PluginVersion).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion, "assembly informational version matches local release label");
 		var settings = new PluginSettings(); True(settings.LockOverlayPosition, "overlay movement is locked by default"); True(settings.ShowAnomalyStatus, "anomaly status is shown by default");
 		False(settings.ShowDamageColumn, "combat damage column is hidden by default"); True(settings.ShowHeroColumn, "hero column is shown by default");

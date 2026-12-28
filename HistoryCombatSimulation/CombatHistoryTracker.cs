@@ -24,6 +24,7 @@ namespace HistoryCombatSimulation
 			}
 		}
 		public bool ActiveRowHasSimulation { get { lock(_sync) return _active?.Probabilities != null; } }
+		internal bool HasRows { get { lock(_sync) return _rows.Count > 0; } }
 		public bool RetainingCompletedMatch { get { lock(_sync) return _retainingCompletedMatch; } }
 		private bool _retainingCompletedMatch;
 		public event EventHandler? Changed;

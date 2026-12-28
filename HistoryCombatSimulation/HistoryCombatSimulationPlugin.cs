@@ -195,7 +195,7 @@ namespace HistoryCombatSimulation
 				if(lateSimulationAction == LateSimulationRecoveryAction.Stop) StopLateSimulationRecovery();
 				else if(lateSimulationAction == LateSimulationRecoveryAction.Poll) PollLateSimulationRecovery();
 				var isSoloBattlegrounds = _game.IsSoloBattlegrounds;
-				if(!isSoloBattlegrounds && _gameStartGate.IsPending && _game.IsUnsupportedActiveMatch)
+				if(!isSoloBattlegrounds && _game.IsUnsupportedActiveMatch && (_gameStartGate.IsPending || _insideSoloMatch && !_tracker.HasRows))
 				{
 					_gameStartGate.Reset();
 					StartMatch(solo: false);
@@ -205,7 +205,7 @@ namespace HistoryCombatSimulation
 					PumpOverlay(); return;
 				}
 				var reconnect = _game.IsReconnect;
-				var gameStartDecision = _gameStartGate.Resolve(isSoloBattlegrounds, reconnect, _uptime.ElapsedMilliseconds);
+				var gameStartDecision = _gameStartGate.Resolve(isSoloBattlegrounds, reconnect, _uptime.ElapsedMilliseconds, _insideSoloMatch);
 				if(gameStartDecision == GameStartDecision.Wait) { PumpOverlay(); return; }
 				var resuming = gameStartDecision == GameStartDecision.ContinueExistingMatch;
 				if(gameStartDecision == GameStartDecision.StartNewMatch || !_insideSoloMatch) StartMatch(solo: true);
